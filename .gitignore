@@ -1,0 +1,13 @@
+# 构建产物：插件可执行文件（manifest 的 command 指向 bin/）与发布包
+/bin/
+/release/
+
+# 一致性检查的临时构建
+/conformance/bin/
+
+# Go 测试产物
+*.test
+coverage.out
+
+# 操作系统生成的文件
+.DS_Store
