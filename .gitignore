@@ -9,5 +9,8 @@
 *.test
 coverage.out
 
+# Python 字节码缓存（py_compile 与运行冒烟脚本时生成）
+__pycache__/
+
 # 操作系统生成的文件
 .DS_Store
