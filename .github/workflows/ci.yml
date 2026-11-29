@@ -1,0 +1,115 @@
+# CI_Workflow（需求 21.6、21.7）：指向 main 的 Pull Request 创建或更新时，在四个目标平台上运行单元测试、
+# 一致性套件、构建、Manifest 校验与协议探针；linux-x64 另外运行 git diff --check、gofmt、go vet 与发布脚本的单元测试。
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+# 只需读取仓库内容。
+permissions:
+  contents: read
+
+# 同一 PR 推送新提交时，取消该 PR 仍在进行的旧运行。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 经公共 Go 模块代理解析依赖；SDK 不向校验和数据库查询，以仓库中的 go.sum 为准。
+  GOPROXY: https://goproxy.cn,direct
+  GONOSUMDB: github.com/Rokid-Prism/*
+
+jobs:
+  checks:
+    name: ${{ matrix.target }}
+    strategy:
+      # 一个平台失败时不取消其他平台，一次运行就能看到全部平台的结果。
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: windows-x64
+            runner: windows-2022
+          - target: linux-x64
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    # 插件或一致性套件的进程卡住时，不让作业一直占用 runner。
+    timeout-minutes: 30
+    defaults:
+      run:
+        # 四个平台统一用 bash（Windows 上是 Git for Windows 自带的 bash，GitHub 以 -eo pipefail 运行），
+        # 任一命令失败即终止步骤；pwsh 的多行脚本只以最后一条命令的退出码为准，容易漏掉前面的失败。
+        shell: bash
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          # linux-x64 要对 PR 的 base 与 head 运行 git diff --check，需要两者及其合并基点，因此取完整历史；
+          # 其他平台只取当前提交。这里必须写字符串 '0'：数字 0 在表达式中为假值，会被 || 换成 '1'。
+          fetch-depth: ${{ matrix.target == 'linux-x64' && '0' || '1' }}
+          # 后续步骤不访问远程仓库，不在 .git/config 中保留令牌。
+          persist-credentials: false
+
+      - name: 安装 Go（版本取自 go.mod）
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 安装 Node.js（当前 Active LTS）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: 下载锁定的 Go 依赖
+        run: go mod download
+
+      - name: 检查 PR 改动中的空白错误（git diff --check）
+        if: matrix.target == 'linux-x64'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # 三点形式比较 base 与 head 的合并基点到 head，只检查本 PR 引入的改动。
+        run: git diff --check "${BASE_SHA}...${HEAD_SHA}"
+
+      - name: 检查 Go 代码格式（gofmt -l . 应无输出）
+        if: matrix.target == 'linux-x64'
+        # gofmt 遇到语法错误时以非零退出码结束，bash -e 会让步骤同样失败。
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::以下文件未按 gofmt 格式化，请运行 gofmt -w 后再提交："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: 静态检查（go vet ./...）
+        if: matrix.target == 'linux-x64'
+        run: go vet ./...
+
+      - name: 单元测试（go test ./...）
+        run: go test ./...
+
+      - name: 发布脚本单元测试
+        if: matrix.target == 'linux-x64'
+        run: node --test scripts/lib/release.test.mjs
+
+      - name: 一致性套件（go run ./conformance/runner）
+        run: go run ./conformance/runner
+
+      - name: 构建插件（Windows 带 .exe 后缀）
+        run: go build -o "bin/prism-plugin-kiro${{ runner.os == 'Windows' && '.exe' || '' }}" ./cmd/kiro-adapter
+
+      - name: 校验 Manifest（SDK validate-official-manifest）
+        # 固定为 SDK 源码仓库中与 go.mod 锁定版本（v0.1.2-0.20261126035615-cbc423164701）相同的提交，升级 SDK 时一并更新。
+        uses: prism-rokid/prism-plugin-sdk/actions/validate-official-manifest@cbc423164701bc16461507cc40f3494da8ccede6
+        with:
+          manifest: pluginbridge-plugin.yaml
+
+      # 启动 bin/ 下刚构建的插件（Windows 上自动补 .exe），确认 adapter.probe 返回的 plugin_id 为 kiro。
+      - name: 协议探针（scripts/probe.mjs）
+        run: node scripts/probe.mjs

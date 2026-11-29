@@ -1,0 +1,252 @@
+# Release_Workflow（需求 23.1–23.7）：推送 v* tag 时，在四个目标平台上运行单元测试、构建、校验 tag 与版本、校验 Manifest、
+# 执行协议探针并打包 kiro-<版本>-<平台>.tar.gz；四个平台全部成功后生成并校验 plugin-release.json，先以 draft 创建 GitHub
+# Release 并上传四个平台包与 plugin-release.json，确认全部上传完整后再发布为正式 Release（非 draft、非 prerelease）。
+# 只使用 GITHUB_TOKEN。工作流不删除、不覆盖任何已有的 Release、tag 或资产：同名 Release（包括 draft）已存在时直接失败；
+# 发布失败后保留已推送的 tag 与已上传的资产，以新的补丁版本重新发布（需求 25.8）。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# 默认只读；只有 release job 需要写入 Release。
+permissions:
+  contents: read
+
+env:
+  # 经公共 Go 模块代理解析依赖；SDK 不向校验和数据库查询，以仓库中的 go.sum 为准。
+  GOPROXY: https://goproxy.cn,direct
+  GONOSUMDB: github.com/Rokid-Prism/*
+
+defaults:
+  run:
+    # 四个平台统一用 bash（Windows 上是 Git for Windows 自带的 bash，GitHub 以 -eo pipefail 运行），任一命令失败即终止步骤。
+    shell: bash
+
+jobs:
+  build:
+    name: 构建 ${{ matrix.target }}
+    strategy:
+      # 一个平台失败时不取消其他平台，一次运行就能看到全部平台的结果；任一平台失败，release job 都不会运行。
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: windows-x64
+            runner: windows-2022
+          - target: linux-x64
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    # 插件进程卡住时，不让作业一直占用 runner。
+    timeout-minutes: 30
+    env:
+      # verify-release.mjs 与 stage-release.mjs 从这里读取目标平台。
+      PRISM_PLATFORM: ${{ matrix.target }}
+      # 发布的可执行文件不链接 C 运行库：linux-x64 为静态可执行文件，不要求用户机器的 glibc 不低于构建机。测试与构建用同一设置。
+      CGO_ENABLED: '0'
+    steps:
+      - name: 检出 tag 对应的提交
+        uses: actions/checkout@v4
+        with:
+          # 后续步骤不访问远程仓库，不保留令牌。
+          persist-credentials: false
+
+      - name: 安装 Go（版本取自 go.mod）
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          # 发布构建不恢复缓存：依赖按 go.sum 重新下载并校验，构建缓存从空开始。
+          cache: false
+
+      - name: 安装 Node.js（当前 Active LTS）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: 下载锁定的 Go 依赖
+        run: go mod download
+
+      - name: 单元测试（go test ./...）
+        run: go test ./...
+
+      - name: 构建插件（Windows 带 .exe 后缀）
+        # -trimpath 去掉可执行文件中 runner 上的源码与模块缓存路径。
+        run: go build -trimpath -o "bin/prism-plugin-kiro${{ runner.os == 'Windows' && '.exe' || '' }}" ./cmd/kiro-adapter
+
+      - name: 校验 tag、Manifest 与 package.json 的版本（scripts/verify-release.mjs）
+        # 同时检查 Manifest 必填字段、图标地址、Plugin_ID 与平台；tag 不是 v<版本> 时失败，后续步骤不再运行。
+        run: node scripts/verify-release.mjs --tag "$GITHUB_REF_NAME"
+
+      - name: 校验 Manifest（SDK validate-official-manifest）
+        # 固定为 SDK 源码仓库中与 go.mod 锁定版本（v0.1.2-0.20261126035615-cbc423164701）相同的提交，升级 SDK 时一并更新。
+        uses: prism-rokid/prism-plugin-sdk/actions/validate-official-manifest@cbc423164701bc16461507cc40f3494da8ccede6
+        with:
+          manifest: pluginbridge-plugin.yaml
+
+      # 启动 bin/ 下刚构建的插件（Windows 上自动补 .exe），确认 adapter.probe 返回的 plugin_id 为 kiro。
+      - name: 协议探针（scripts/probe.mjs）
+        run: node scripts/probe.mjs
+
+      - name: 打包平台包（scripts/stage-release.mjs）
+        # 确认 bin/ 下可执行文件的格式与架构符合目标平台，再输出 release/kiro-<版本>-<平台>.tar.gz。
+        run: node scripts/stage-release.mjs
+
+      - name: 上传平台包
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          # 只上传平台包，不含暂存目录。
+          path: release/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: 发布 GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # 创建 draft、上传资产并发布 Release。
+      contents: write
+    env:
+      # jq 程序：Release 的资产与本地清单（--slurpfile want）一一对应，即名称集合相同，每个资产都已上传完成、字节数相同，
+      # GitHub 给出 SHA-256 摘要时摘要也相同。
+      ASSETS_MATCH: >-
+        ($want[0] | sort_by(.name)) as $expected
+        | (.assets | sort_by(.name)) as $actual
+        | ($actual | map(.name)) == ($expected | map(.name))
+        and ([$actual, $expected] | transpose
+        | all(.[0].state == "uploaded" and .[0].size == .[1].size
+        and (.[0].digest == null or .[0].digest == .[1].digest)))
+    steps:
+      - name: 检出 tag 对应的提交
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 安装 Go（版本取自 go.mod）
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 安装 Node.js（当前 Active LTS）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: 下载四个平台包
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          # 平台包直接放在 release-artifacts/ 下。verify-release.mjs 要求该目录只有平台包与 plugin-release.json，不要放其他文件。
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: 生成 plugin-release.json（SDK create-release-metadata）
+        # 与 go.mod 锁定版本相同的 SDK 提交；在 release-artifacts/ 中写出 plugin-release.json。
+        uses: prism-rokid/prism-plugin-sdk/actions/create-release-metadata@cbc423164701bc16461507cc40f3494da8ccede6
+        with:
+          artifacts: release-artifacts
+          manifest: pluginbridge-plugin.yaml
+
+      - name: 按 SDK 的 plugin-release.schema.json 校验（conformance/validate_manifest）
+        # schema 取自 Go 模块缓存中 go.mod 锁定版本的 SDK。
+        run: |
+          go mod download github.com/Rokid-Prism/prism-plugin-sdk
+          sdk_dir="$(go list -m -f '{{.Dir}}' github.com/Rokid-Prism/prism-plugin-sdk)"
+          go run ./conformance/validate_manifest -schema "${sdk_dir}/conformance/plugin-release.schema.json" -manifest release-artifacts/plugin-release.json
+
+      - name: 核对四个平台包的 SHA-256 与字节数（scripts/verify-release.mjs --artifacts）
+        # schema 只要求至少一个资产；这里确认恰好有四个平台包，文件名、sha256 与 size_bytes 与元数据一致，且目录中没有其他条目。
+        run: node scripts/verify-release.mjs --artifacts release-artifacts --tag "$GITHUB_REF_NAME"
+
+      - name: 记录待上传资产的字节数与 SHA-256
+        # 清单写到 RUNNER_TEMP，不放进 release-artifacts/；上传前后都按它核对 Release 中的资产。
+        run: |
+          set -euo pipefail
+          for file in release-artifacts/*; do
+            jq -n --arg name "$(basename "$file")" --argjson size "$(stat -c %s "$file")" \
+              --arg digest "sha256:$(sha256sum "$file" | cut -d ' ' -f 1)" \
+              '{name: $name, size: $size, digest: $digest}'
+          done | jq -s 'sort_by(.name)' > "$RUNNER_TEMP/expected-assets.json"
+          jq -r '.[] | "\(.name)  \(.size) 字节  \(.digest)"' "$RUNNER_TEMP/expected-assets.json"
+
+      - name: 以 draft 创建 Release 并上传全部资产
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 列出该 tag 的全部 Release。GITHUB_TOKEN 有写权限，列表包含 draft。
+          releases_for_tag() {
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              | jq -s --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)]'
+          }
+          releases_for_tag > "$RUNNER_TEMP/existing-releases.json"
+          if [ "$(jq length "$RUNNER_TEMP/existing-releases.json")" -ne 0 ]; then
+            jq -r '.[] | "\(.html_url)（draft=\(.draft)）"' "$RUNNER_TEMP/existing-releases.json"
+            echo "::error::已存在 tag 为 ${GITHUB_REF_NAME} 的 Release（包括 draft）。工作流不覆盖、不删除已有 Release；请保留已推送的 tag 与已上传的资产，以新的补丁版本发布。"
+            exit 1
+          fi
+          # --draft 只创建 draft 并上传资产，不发布；--verify-tag 要求 tag 已在远程仓库中，不会新建 tag。
+          gh release create "$GITHUB_REF_NAME" release-artifacts/* --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          # 此时应恰好有一个该 tag 的 draft，后续步骤按它的 ID 核对与发布。列表可能稍晚才包含新建的 draft，最多查询 5 次。
+          for attempt in 1 2 3 4 5; do
+            releases_for_tag > "$RUNNER_TEMP/created-releases.json"
+            if jq -e 'length == 1 and .[0].draft == true' "$RUNNER_TEMP/created-releases.json" > /dev/null; then
+              echo "release_id=$(jq '.[0].id' "$RUNNER_TEMP/created-releases.json")" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            [ "$attempt" -eq 5 ] || sleep 3
+          done
+          echo "::error::创建后没有找到唯一的 ${GITHUB_REF_NAME} draft，停止发布。"
+          exit 1
+
+      - name: 确认 draft 中的资产都已上传完整
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > "$RUNNER_TEMP/draft-release.json"
+          jq -r '.assets[] | "\(.name)  \(.size) 字节  \(.state)  \(.digest // "无摘要")"' "$RUNNER_TEMP/draft-release.json"
+          if ! jq -e '.draft == true' "$RUNNER_TEMP/draft-release.json" > /dev/null; then
+            echo "::error::Release ${RELEASE_ID} 已不是 draft，停止发布。"
+            exit 1
+          fi
+          if ! jq -e --slurpfile want "$RUNNER_TEMP/expected-assets.json" "$ASSETS_MATCH" "$RUNNER_TEMP/draft-release.json" > /dev/null; then
+            echo "::error::draft 中的资产与本地的四个平台包和 plugin-release.json 不一致（缺少、多出、未上传完成，或字节数、SHA-256 不同），不发布。"
+            exit 1
+          fi
+
+      - name: 发布为正式 Release（非 draft、非 prerelease）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+        # 按 ID 发布上一步核对过的 draft。仓库已安装 prism-plugin-registry App 时，Plugin_Registry 在这一刻收到 release.published。
+        run: gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F draft=false -F prerelease=false --silent
+
+      - name: 确认 Release 已正式发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          # 按 tag 查询只返回已发布的 Release。
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" > "$RUNNER_TEMP/published-release.json"
+          if ! jq -e --argjson id "$RELEASE_ID" '.id == $id and .draft == false and .prerelease == false' "$RUNNER_TEMP/published-release.json" > /dev/null; then
+            echo "::error::${GITHUB_REF_NAME} 没有成为正式 Release（应为 draft=false、prerelease=false）。"
+            exit 1
+          fi
+          if ! jq -e --slurpfile want "$RUNNER_TEMP/expected-assets.json" "$ASSETS_MATCH" "$RUNNER_TEMP/published-release.json" > /dev/null; then
+            echo "::error::已发布 Release 的资产与本地文件不一致，请检查该 Release；不要删除或覆盖，修复以新的补丁版本发布。"
+            exit 1
+          fi
+          echo "已发布 $(jq -r .html_url "$RUNNER_TEMP/published-release.json")（immutable=$(jq -r .immutable "$RUNNER_TEMP/published-release.json")）"
+          if ! jq -e '.immutable == true' "$RUNNER_TEMP/published-release.json" > /dev/null; then
+            echo "::warning::该 Release 不是不可变 Release：仓库没有启用 Release 不可变设置，tag 与资产仍可被修改。"
+          fi
