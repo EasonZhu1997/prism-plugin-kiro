@@ -888,6 +888,11 @@ func TestSupervisorCloseEndsProcess(t *testing.T) {
 	})
 
 	t.Run("不响应 stdin 关闭时强制结束", func(t *testing.T) {
+		// 默认钩子的 Interrupt 在各平台上都不做任何事，进程一直运行到期限的 4/5 处被强制结束（Unix 的进程组句柄会在
+		// 2/5 处以 SIGTERM 结束它）。
+		configure, adopt := procConfigure, procAdopt
+		procConfigure, procAdopt = procDefaultConfigure, procDefaultAdopt // 只验证计时；平台句柄由 TestProcCloseEndsCLIIgnoringStdin 覆盖
+		t.Cleanup(func() { procConfigure, procAdopt = configure, adopt })
 		r := supTestNewRig(t, &fakeacp.Scenario{Quiet: true, IgnoreStdinEOF: true})
 		conn, _, err := r.sup.Conn(supTestContext(t))
 		if err != nil {
@@ -896,7 +901,7 @@ func TestSupervisorCloseEndsProcess(t *testing.T) {
 		begin := r.clock.Now()
 		done := make(chan error, 1)
 		go func() { done <- r.sup.Close() }()
-		supTestAwaitTimer(t, r.clock, 2*time.Second) // 期限的 2/5：请求进程结束
+		supTestAwaitTimer(t, r.clock, 2*time.Second) // 期限的 2/5：调用 Interrupt
 		r.clock.Advance(2 * time.Second)
 		supTestAwaitTimer(t, r.clock, 2*time.Second) // 期限的 4/5：强制结束
 		select {
@@ -919,6 +924,10 @@ func TestSupervisorCloseEndsProcess(t *testing.T) {
 		}
 		if exits := r.recordLog().Exits(); len(exits) != 0 {
 			t.Errorf("进程应被强制结束：%+v", exits)
+		}
+		logs := r.logs.String()
+		if !strings.Contains(logs, string(procMsgInterruptWait)) || !strings.Contains(logs, string(supMsgForceKill)) {
+			t.Errorf("期限的 2/5 处应记录继续等待（默认句柄不发信号），4/5 处记录强制结束：\n%s", logs)
 		}
 	})
 }

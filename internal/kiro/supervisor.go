@@ -104,7 +104,6 @@ const (
 	supMsgReady          redact.Message = "Kiro CLI 已就绪"
 	supMsgListFailed     redact.Message = "Kiro CLI 读取会话列表失败"
 	supMsgAdoptFailed    redact.Message = "无法为 Kiro CLI 进程设置孤儿防护，继续运行"
-	supMsgInterrupt      redact.Message = "关闭 stdin 后 Kiro CLI 仍未退出，已请求它结束"
 	supMsgForceKill      redact.Message = "Kiro CLI 没有在期限内退出，已强制结束"
 	supMsgSignalFailed   redact.Message = "结束 Kiro CLI 进程失败"
 	supMsgStale          redact.Message = "上一个 Kiro CLI 进程的连接已关闭但进程没有退出，已强制结束"
@@ -1084,7 +1083,8 @@ func (s *Supervisor) callExit(fn func(ProcessExit), ev ProcessExit) {
 }
 
 // stop 在关闭期限内结束进程（需求 4.12）：先关闭 stdin，期限的 2/5 处调用 Interrupt，4/5 处强制结束，再至多等待
-// 剩余的 1/5（真实时间）让它退出。
+// 剩余的 1/5（真实时间）让它退出。调用 Interrupt 之前的日志取自句柄的 InterruptMessage：各平台的 Interrupt 做的事
+// 不同（Windows 上不发任何信号，优雅退出只靠已关闭的 stdin）。
 func (s *Supervisor) stop(p *supProc) error {
 	_ = p.stdin.Close()
 	interruptAt, killAt := s.closeTimeout*2/5, s.closeTimeout*4/5
@@ -1095,7 +1095,8 @@ func (s *Supervisor) stop(p *supProc) error {
 		return nil
 	case <-t.C():
 	}
-	s.log.Info(supMsgInterrupt, redact.Int("generation", int(p.gen)))
+	s.log.Info(p.handle.InterruptMessage(), redact.Int("generation", int(p.gen)),
+		redact.Duration("kill_after", killAt-interruptAt))
 	if err := p.handle.Interrupt(); err != nil {
 		s.log.Warn(supMsgSignalFailed, redact.Int("generation", int(p.gen)), redact.Err(err))
 	}

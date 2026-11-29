@@ -138,6 +138,59 @@ func TestCLIExecutable(t *testing.T) {
 			t.Errorf("不应有未公布方法的调用")
 		}
 	})
+
+	// 覆盖：需求 21.2（场景 IgnoreStdinEOF：可执行入口在 stdin 关闭后一直运行到被强制结束，不会因为没有待触发的计时器
+	// 被 Go 运行时判定死锁、以退出码 2 崩溃）。
+	t.Run("ignoreStdinEOF", func(t *testing.T) {
+		cmd := exec.Command(exe, "acp", "--agent-engine=v3")
+		cmd.Env = append(os.Environ(), EnvScenarioJSON+`={"quiet":true,"ignoreStdinEOF":true}`)
+		stdin, _ := cmd.StdinPipe()
+		stdoutPipe, _ := cmd.StdoutPipe()
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cmd.Process.Kill() }()
+		// 先完成 initialize：读循环已经在运行，关闭 stdin 后它立即读到 EOF。
+		line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
+		if _, err := stdin.Write(append(line, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		br := bufio.NewReader(stdoutPipe)
+		for {
+			raw, err := br.ReadBytes('\n')
+			if err != nil {
+				t.Fatalf("读取 initialize 的响应失败：%v", err)
+			}
+			var m wireMsg
+			if json.Unmarshal(raw, &m) == nil && m.Method == "" && string(m.ID) == "1" {
+				break
+			}
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, _ = io.Copy(io.Discard, br)
+			done <- cmd.Wait()
+		}()
+		_ = stdin.Close()
+		select {
+		case err := <-done:
+			t.Fatalf("IgnoreStdinEOF 时关闭 stdin 后进程不应退出：%v\nstderr：%s", err, stderr.String())
+		case <-time.After(500 * time.Millisecond):
+		}
+		if err := cmd.Process.Kill(); err != nil {
+			t.Fatalf("强制结束进程失败：%v", err)
+		}
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("强制结束后进程没有退出")
+		}
+		if strings.Contains(stderr.String(), "deadlock") {
+			t.Errorf("进程不应因死锁崩溃：%s", stderr.String())
+		}
+	})
 }
 
 // 覆盖：需求 21.1（Main 在进程内也能运行，场景来自环境变量；无效场景以退出码 2 报告中文错误）。

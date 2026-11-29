@@ -259,12 +259,31 @@ func (in *instance) readLoop() {
 				return
 			}
 			if in.w.sc.IgnoreStdinEOF {
+				in.awaitEnd()
 				return
 			}
 			in.waitInflight(eofGrace)
 			in.sleep(in.w.sc.StdinEOFExitDelayMs)
 			in.exit(0, "stdin 已关闭")
 			return
+		}
+	}
+}
+
+// ignoreEOFTick 是场景 IgnoreStdinEOF 时 stdin 关闭之后等待被结束的计时间隔，取值无关紧要。
+const ignoreEOFTick = time.Minute
+
+// awaitEnd 在场景 IgnoreStdinEOF 时代替读循环等待，直到进程被结束（强制结束、场景的 exitAfterMs 或异常注入的退出）。
+// 可执行入口在 stdin 关闭之后不再有运行的 goroutine：没有待触发的计时器时，Go 运行时判定全部 goroutine 都在休眠，
+// 以退出码 2 报告死锁并崩溃，测试就分不清进程是被结束的还是自己崩溃的。这里一直等在一个周期计时器上，避免这种崩溃。
+func (in *instance) awaitEnd() {
+	t := time.NewTicker(ignoreEOFTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-in.ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

@@ -16,13 +16,22 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+
+	"github.com/EasonZhu1997/prism-plugin-kiro/internal/redact"
 )
+
+// procMsgInterruptWait 是 Interrupt 不做任何事的兜底句柄在关闭期限的 2/5 处记录的日志：继续等待 kiro-cli 读到 stdin
+// 的 EOF 后退出，到期限的 4/5 仍未退出时强制结束。
+const procMsgInterruptWait redact.Message = "关闭 stdin 后 Kiro CLI 仍未退出，继续等待，超时后强制结束"
 
 // procHandle 是 procAdopt 接管的 kiro-cli 进程。Supervisor 在同一个进程上只调用 Release 一次，
 // 其余方法可能被并发或重复调用，实现必须容忍进程已经退出。
 type procHandle interface {
 	// Interrupt 请求进程优雅退出。Supervisor 在关闭 stdin 之后、进程仍未退出时调用一次（关闭期限的 2/5 处）。
 	Interrupt() error
+	// InterruptMessage 返回 Supervisor 调用 Interrupt 之前记录的日志消息，说明这个句柄的 Interrupt 实际做什么（各平台
+	// 不同：Unix 上向进程组发 SIGTERM，Windows 上不做任何事），让日志与实际一致。
+	InterruptMessage() redact.Message
 	// Kill 立即结束进程（以及它的进程组或 Job）。在初始化超时、initialize 出错，以及关闭期限的 4/5 处
 	// 进程仍未退出时调用。
 	Kill() error
@@ -51,6 +60,8 @@ func newProcBasicHandle(cmd *exec.Cmd) procHandle { return procBasicHandle{cmd: 
 type procBasicHandle struct{ cmd *exec.Cmd }
 
 func (procBasicHandle) Interrupt() error { return nil }
+
+func (procBasicHandle) InterruptMessage() redact.Message { return procMsgInterruptWait }
 
 func (h procBasicHandle) Kill() error {
 	if h.cmd == nil || h.cmd.Process == nil {
