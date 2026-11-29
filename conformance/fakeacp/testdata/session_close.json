@@ -1,0 +1,76 @@
+{
+  "method": "session/close",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p2.session_close_approval_pending",
+      "proc": "p2",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 12,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {}
+    },
+    {
+      "step": "p3.session_close_streaming",
+      "proc": "p3",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 9,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {}
+    },
+    {
+      "step": "p1.session_close",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {},
+      "notifications": [
+        {
+          "_fixtureNote": "插件应忽略此类通知；参数只保留顶层键与取值类型",
+          "jsonrpc": "2.0",
+          "method": "_kiro/mcp/status",
+          "params": {
+            "servers": "<数组，0 项>",
+            "sessionId": "sess_00000003-0000-4000-8000-000000000003"
+          }
+        },
+        {
+          "_fixtureNote": "插件应忽略此类通知；参数只保留顶层键与取值类型",
+          "jsonrpc": "2.0",
+          "method": "_kiro/mcp/status",
+          "params": {
+            "servers": "<数组，0 项>",
+            "sessionId": "sess_00000004-0000-4000-8000-000000000004"
+          }
+        }
+      ]
+    },
+    {
+      "step": "p3.session_close",
+      "proc": "p3",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {}
+    }
+  ]
+}

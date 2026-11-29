@@ -1,0 +1,587 @@
+{
+  "method": "session/prompt",
+  "scenario": "账户本月用量已达上限时的失败 Turn（2026-11-29 第一轮探测的实测记录，之后的探测没有复现）",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_prompt",
+      "proc": "p1",
+      "kind": "call",
+      "outcome": "rpc_error",
+      "elapsedMs": 2076,
+      "request": {
+        "prompt": [
+          {
+            "text": "<占位：用户消息>",
+            "type": "text"
+          }
+        ],
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "error": {
+        "code": -32000,
+        "data": {
+          "actions": [
+            "upgradePlan"
+          ],
+          "errorType": "UsageLimitReachedError",
+          "requestId": "00000000-0000-4000-8000-000000000000",
+          "retryErrorType": "CLIENT_ERROR"
+        },
+        "message": "You've reached your monthly usage limit. Please return next month to continue building. (Request ID: 00000000-0000-4000-8000-000000000000)"
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "configOptions": [
+                {
+                  "category": "mode",
+                  "currentValue": "vibe",
+                  "id": "mode",
+                  "name": "Mode",
+                  "options": [
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "General coding assistance",
+                      "name": "Default",
+                      "value": "vibe"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Structured feature development",
+                      "name": "Spec",
+                      "value": "spec"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Fast spec workflow: clarify, then auto-generate requirements, design, and tasks",
+                      "name": "Quick Spec",
+                      "value": "quick-spec"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Structured bug-fix workflow: investigate, diagnose, and resolve bugs",
+                      "name": "Bug Fix",
+                      "value": "bug-fix"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled",
+                          "welcomeMessage": "Transform any idea into fully working code. What do you want to build today?"
+                        }
+                      },
+                      "description": "Plan-only mode that helps break ideas down into an implementation plan without making any changes",
+                      "name": "Plan",
+                      "value": "plan"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Autonomous agent execution",
+                      "name": "Autonomous",
+                      "value": "autonomous"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Behavioral, narrative code review of a local or PR diff. Writes a review document and a verdict.",
+                      "name": "semantic_reviewer",
+                      "value": "semantic_reviewer"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "category": "model",
+                  "currentValue": "auto",
+                  "id": "model",
+                  "name": "Model",
+                  "options": [
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 1,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Models chosen by task for optimal usage and consistent quality",
+                      "name": "auto",
+                      "value": "auto"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 1.3,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Claude Sonnet 4.5 model",
+                      "name": "claude-sonnet-4.5",
+                      "value": "claude-sonnet-4.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.4,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "The latest Claude Haiku model",
+                      "name": "claude-haiku-4.5",
+                      "value": "claude-haiku-4.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.25,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Experimental preview of DeepSeek V3.2",
+                      "name": "deepseek-3.2",
+                      "value": "deepseek-3.2"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.25,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "MiniMax M2.5 model",
+                      "name": "minimax-m2.5",
+                      "value": "minimax-m2.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.15,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Experimental preview of MiniMax M2.1",
+                      "name": "minimax-m2.1",
+                      "value": "minimax-m2.1"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.5,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "GLM-5 model",
+                      "name": "glm-5",
+                      "value": "glm-5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.05,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Experimental preview of Qwen3 Coder Next",
+                      "name": "qwen3-coder-next",
+                      "value": "qwen3-coder-next"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "off",
+                  "description": "Allow this session to reflect on new memory",
+                  "id": "memoryReflection",
+                  "name": "Memory reflection",
+                  "options": [
+                    {
+                      "name": "On",
+                      "value": "on"
+                    },
+                    {
+                      "name": "Off",
+                      "value": "off"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "off",
+                  "id": "autopilot",
+                  "name": "Autopilot",
+                  "options": [
+                    {
+                      "description": "Agent executes tools without confirmation",
+                      "name": "Autopilot",
+                      "value": "on"
+                    },
+                    {
+                      "description": "Agent asks for approval before file changes",
+                      "name": "Supervised",
+                      "value": "off"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "off",
+                  "description": "Let other sessions message this session, and let it message them",
+                  "id": "sessionToolsMessaging",
+                  "name": "Session messaging",
+                  "options": [
+                    {
+                      "name": "On",
+                      "value": "on"
+                    },
+                    {
+                      "name": "Off",
+                      "value": "off"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "enabled",
+                  "id": "contentCollection",
+                  "name": "Content Collection",
+                  "options": [
+                    {
+                      "description": "Allow content to be used for service improvement",
+                      "name": "Enabled",
+                      "value": "enabled"
+                    },
+                    {
+                      "description": "Opt out of content collection",
+                      "name": "Disabled",
+                      "value": "disabled"
+                    }
+                  ],
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "kind": "user_message_id_assigned",
+                  "userMessageId": "06e61d84-c383-4b6c-aca7-2cca5c46c53d"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "focus": {
+                    "title": "<占位：会话标题>"
+                  },
+                  "kind": "focus_update",
+                  "title": "<占位：会话标题>"
+                }
+              },
+              "sessionUpdate": "session_info_update",
+              "title": "<占位：会话标题>"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [],
+            "upserted": [
+              {
+                "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+                "title": "<占位：会话标题>",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [],
+            "upserted": [
+              {
+                "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+                "status": "in_progress",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "activity": {
+                    "pausedWorkflows": 0,
+                    "runningWorkflows": 0,
+                    "turnActive": true
+                  },
+                  "focus": {
+                    "status": "in_progress"
+                  },
+                  "kind": "focus_update",
+                  "status": "in_progress"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "boundarySource": "observed",
+                  "executionId": "89b9b449-026d-4567-99b8-601527e8ce8b",
+                  "kind": "turn_start",
+                  "messageId": "89b9b449-026d-4567-99b8-601527e8ce8b-turn-start",
+                  "timestamp": "2026-11-29T11:47:23.189Z",
+                  "turnId": "89b9b449-026d-4567-99b8-601527e8ce8b",
+                  "turnStart": true,
+                  "userMessageTag": "prompt_1ca457ea-60f7-4718-aef5-a9fc5ce774c6"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "displayError": {
+                    "errorType": "UsageLimitReachedError",
+                    "message": "You've reached your monthly usage limit. Please return next month to continue building. (Request ID: 00000000-0000-4000-8000-000000000000)",
+                    "retryErrorType": "CLIENT_ERROR"
+                  },
+                  "errorType": "UsageLimitReachedError",
+                  "kind": "display_error",
+                  "message": "You've reached your monthly usage limit. Please return next month to continue building. (Request ID: 00000000-0000-4000-8000-000000000000)",
+                  "retryErrorType": "CLIENT_ERROR"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "elapsedTime": 1176,
+                  "executionId": "89b9b449-026d-4567-99b8-601527e8ce8b",
+                  "kind": "turn_completion",
+                  "promptTurnSummaries": [],
+                  "status": "failed",
+                  "turnId": "89b9b449-026d-4567-99b8-601527e8ce8b"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "credits": [],
+                  "kind": "session_usage"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [],
+            "upserted": [
+              {
+                "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+                "status": "failed",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "boundarySource": "observed",
+                  "executionId": "89b9b449-026d-4567-99b8-601527e8ce8b",
+                  "kind": "turn_end",
+                  "messageId": "89b9b449-026d-4567-99b8-601527e8ce8b-turn-end",
+                  "stopReason": "error",
+                  "timestamp": "2026-11-29T11:47:24.365Z",
+                  "turnEnd": {
+                    "stopReason": "error"
+                  },
+                  "turnId": "89b9b449-026d-4567-99b8-601527e8ce8b"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "activity": {
+                    "pausedWorkflows": 0,
+                    "runningWorkflows": 0,
+                    "turnActive": false
+                  },
+                  "focus": {
+                    "status": "failed"
+                  },
+                  "kind": "focus_update",
+                  "status": "failed"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

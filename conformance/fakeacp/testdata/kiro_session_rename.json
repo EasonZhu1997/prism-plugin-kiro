@@ -1,0 +1,125 @@
+{
+  "method": "_kiro/session/rename",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p6.session_rename_held",
+      "proc": "p6",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 8,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+        "title": "<占位：会话标题>"
+      },
+      "result": {
+        "success": true
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [],
+            "upserted": [
+              {
+                "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+                "title": "<占位：会话标题>",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "focus": {
+                    "title": "<占位：会话标题>"
+                  },
+                  "kind": "focus_update",
+                  "title": "<占位：会话标题>"
+                }
+              },
+              "sessionUpdate": "session_info_update",
+              "title": "<占位：会话标题>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "p1.session_rename",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 5,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+        "title": "<占位：会话标题>"
+      },
+      "result": {
+        "success": true
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [],
+            "upserted": [
+              {
+                "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+                "title": "<占位：会话标题>",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "focus": {
+                    "title": "<占位：会话标题>"
+                  },
+                  "kind": "focus_update",
+                  "title": "<占位：会话标题>"
+                }
+              },
+              "sessionUpdate": "session_info_update",
+              "title": "<占位：会话标题>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "p4.session_rename_unloaded",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 6,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+        "title": "<占位：会话标题>"
+      },
+      "result": {
+        "success": true
+      }
+    }
+  ]
+}

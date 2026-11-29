@@ -1,0 +1,361 @@
+{
+  "method": "_kiro/session/history",
+  "scenario": "完成过 Turn 的会话的历史，含分页",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_history_after_conflict",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 3,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_full",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_walk.limit1.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "limit": 1,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_before_turn_end.limit2.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "beforeMessageId": "dd350811-f927-4067-9232-f17c4cdd447f-turn-end",
+        "limit": 2,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": true,
+        "oldestLoadedMessageId": "4beb3eb1-ff66-4674-8524-ee426f77bd4b",
+        "updates": [
+          {
+            "_meta": {
+              "kiro": {
+                "messageId": "4beb3eb1-ff66-4674-8524-ee426f77bd4b",
+                "timestamp": "2026-11-29T13:55:52.765Z",
+                "userMessageTag": "prompt_d4805053-b19c-445c-b050-90a37a75ff53"
+              }
+            },
+            "content": {
+              "text": "<占位：用户消息>",
+              "type": "text"
+            },
+            "sessionUpdate": "user_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "boundarySource": "observed",
+                "executionId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "kind": "turn_start",
+                "messageId": "dd350811-f927-4067-9232-f17c4cdd447f-turn-start",
+                "timestamp": "2026-11-29T13:55:52.798Z",
+                "turnId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "turnStart": true,
+                "userMessageTag": "prompt_d4805053-b19c-445c-b050-90a37a75ff53"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "messageId": "981d31a5-5ffd-46c4-bd79-c3260700c092-say",
+                "timestamp": "2026-11-29T13:55:54.799Z",
+                "turnId": "dd350811-f927-4067-9232-f17c4cdd447f"
+              }
+            },
+            "content": {
+              "text": "<占位：助手回复片段>",
+              "type": "text"
+            },
+            "sessionUpdate": "agent_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "contextUsage": {
+                  "usagePercentage": 0.719
+                },
+                "kind": "context_usage",
+                "usagePercentage": 0.719
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "elapsedTime": 2013,
+                "executionId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "kind": "turn_completion",
+                "messageId": "dd350811-f927-4067-9232-f17c4cdd447f-usage",
+                "promptTurnSummaries": [
+                  {
+                    "unit": "credit",
+                    "unitPlural": "credits",
+                    "usage": 0.022977046600331674
+                  }
+                ],
+                "requestIds": [
+                  "00000000-0000-4000-8000-000000000000"
+                ],
+                "status": "success",
+                "timestamp": "2026-11-29T13:55:54.829Z",
+                "turnId": "dd350811-f927-4067-9232-f17c4cdd447f"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_history_before_turn_end.limit2.page2",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {
+        "beforeMessageId": "4beb3eb1-ff66-4674-8524-ee426f77bd4b",
+        "limit": 2,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_02c29dfa-bcd2-47c2-a4bf-0c593b52280f",
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_before_turn_end_limit100",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {
+        "beforeMessageId": "dd350811-f927-4067-9232-f17c4cdd447f-turn-end",
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_02c29dfa-bcd2-47c2-a4bf-0c593b52280f",
+        "updates": [
+          {
+            "_meta": {
+              "kiro": {
+                "messageId": "4beb3eb1-ff66-4674-8524-ee426f77bd4b",
+                "timestamp": "2026-11-29T13:55:52.765Z",
+                "userMessageTag": "prompt_d4805053-b19c-445c-b050-90a37a75ff53"
+              }
+            },
+            "content": {
+              "text": "<占位：用户消息>",
+              "type": "text"
+            },
+            "sessionUpdate": "user_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "boundarySource": "observed",
+                "executionId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "kind": "turn_start",
+                "messageId": "dd350811-f927-4067-9232-f17c4cdd447f-turn-start",
+                "timestamp": "2026-11-29T13:55:52.798Z",
+                "turnId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "turnStart": true,
+                "userMessageTag": "prompt_d4805053-b19c-445c-b050-90a37a75ff53"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "messageId": "981d31a5-5ffd-46c4-bd79-c3260700c092-say",
+                "timestamp": "2026-11-29T13:55:54.799Z",
+                "turnId": "dd350811-f927-4067-9232-f17c4cdd447f"
+              }
+            },
+            "content": {
+              "text": "<占位：助手回复片段>",
+              "type": "text"
+            },
+            "sessionUpdate": "agent_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "contextUsage": {
+                  "usagePercentage": 0.719
+                },
+                "kind": "context_usage",
+                "usagePercentage": 0.719
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "elapsedTime": 2013,
+                "executionId": "dd350811-f927-4067-9232-f17c4cdd447f",
+                "kind": "turn_completion",
+                "messageId": "dd350811-f927-4067-9232-f17c4cdd447f-usage",
+                "promptTurnSummaries": [
+                  {
+                    "unit": "credit",
+                    "unitPlural": "credits",
+                    "usage": 0.022977046600331674
+                  }
+                ],
+                "requestIds": [
+                  "00000000-0000-4000-8000-000000000000"
+                ],
+                "status": "success",
+                "timestamp": "2026-11-29T13:55:54.829Z",
+                "turnId": "dd350811-f927-4067-9232-f17c4cdd447f"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_history_before_user_message",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 0,
+      "request": {
+        "beforeMessageId": "4beb3eb1-ff66-4674-8524-ee426f77bd4b",
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_02c29dfa-bcd2-47c2-a4bf-0c593b52280f",
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_after_p3_load",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {
+        "limit": 1,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p4.session_history_after_load",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p4.session_history_before_replay_window",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 0,
+      "request": {
+        "beforeMessageId": "4beb3eb1-ff66-4674-8524-ee426f77bd4b",
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_02c29dfa-bcd2-47c2-a4bf-0c593b52280f",
+        "updates": []
+      }
+    },
+    {
+      "step": "p4.session_history_walk_before_replay_window.limit2.page1",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 0,
+      "request": {
+        "beforeMessageId": "4beb3eb1-ff66-4674-8524-ee426f77bd4b",
+        "limit": 2,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_02c29dfa-bcd2-47c2-a4bf-0c593b52280f",
+        "updates": []
+      }
+    }
+  ]
+}

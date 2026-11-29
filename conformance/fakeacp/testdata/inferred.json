@@ -1,0 +1,107 @@
+{
+  "status": "推测",
+  "kiroVersion": "3.7.0",
+  "source": "实测没有覆盖、但插件需要处理的形状。依据 Kiro V3 ACP 迁移文档、ACP v1 规范，以及 kiro-cli 3.7.0 内置引擎（kas 目录下的 @kiro/agent acp-server.js）与自带客户端的代码整理。会话 ID、路径与正文均为占位值。审批、成功与取消的 Turn、图片 prompt、带游标的历史、会话占用冲突都已实测，见对应的实测夹具。",
+  "items": {
+    "otherStopReasons": {
+      "method": "session/prompt",
+      "note": "end_turn 与 cancelled 已实测（session_prompt_end_turn.json、session_prompt_cancelled.json）；以下取值来自 ACP 规范，没有安全的触发方式",
+      "results": [
+        {
+          "stopReason": "refusal"
+        },
+        {
+          "stopReason": "max_tokens"
+        },
+        {
+          "stopReason": "max_turn_requests"
+        }
+      ]
+    },
+    "toolCallDenied": {
+      "method": "session/update",
+      "note": "以 reject_once 回复审批后的工具调用结果。实测只见过 completed，以及另一个进程在 Turn 进行中加载时回放里合成的 failed（见 session_load_during_turn.json）。failureReason 的取值（cancelled、denied、error）来自 kiro-cli 自带客户端",
+      "example": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "run_command_tooluse_00000000000000000001",
+          "status": "failed",
+          "_meta": {
+            "kiro": {
+              "failureReason": "denied"
+            }
+          }
+        }
+      }
+    },
+    "persistentConsentReply": {
+      "method": "session/request_permission",
+      "kind": "inbound-request reply",
+      "note": "依据内置引擎源码，未实测（实测只回复过 allow_once，避免写入持久的权限规则）。选择 allow_always 或 reject_always 时，回复可在 outcome 之外附带 _meta.kiro.consent：scope 取请求中 consent.scopes 列出的值（session、workspace、user），省略时为 session；resource 省略时取请求的 triggeringResource 或 resource；workspaceRoot 省略时取请求的值。请求的 consent.askType 为 explicit 时，allow_always 不会保存规则。实测的请求不含 persistableConsent 字段（schema 中为可选），插件不能依赖它",
+      "replies": [
+        {
+          "outcome": {
+            "outcome": "selected",
+            "optionId": "always-accept"
+          },
+          "_meta": {
+            "kiro": {
+              "consent": {
+                "scope": "workspace",
+                "resource": "echo hello > acpprobe.txt",
+                "workspaceRoot": "/workspace/project"
+              }
+            }
+          }
+        },
+        {
+          "outcome": {
+            "outcome": "selected",
+            "optionId": "always-reject"
+          }
+        }
+      ]
+    },
+    "steer": {
+      "method": "_session/steer",
+      "advertised": false,
+      "note": "kiro-cli 3.7.0 的 Extension_Method_List 不含该方法（内置引擎在其他场景下会公布），插件按设计不调用；形状来自 kiro-cli 自带客户端的调用方式",
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+        "message": "<占位：引导消息>"
+      },
+      "results": [
+        {
+          "queued": true
+        },
+        {
+          "queued": false,
+          "dropped": "<占位：丢弃原因>"
+        }
+      ]
+    },
+    "authRequired": {
+      "method": "session/prompt（以及其他需要登录的请求）",
+      "note": "依据内置引擎源码，未实测（用户已登录，无法安全触发）。都是 -32000，与实测的额度错误（UsageLimitReachedError）及会话占用错误（SessionHeldElsewhereError）同码，必须按 data.errorType 区分；TokenInvalidError 与 AuthRefreshFailedError 没有 data，只能按 message 识别",
+      "errors": [
+        {
+          "code": -32000,
+          "message": "Sign in to Kiro to send a prompt.",
+          "data": {
+            "errorType": "SignInRequiredError",
+            "retryErrorType": "CLIENT_ERROR"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "Authentication token is invalid: <原因>"
+        },
+        {
+          "code": -32000,
+          "message": "Auth refresh callback failed: <原因>"
+        }
+      ]
+    }
+  }
+}

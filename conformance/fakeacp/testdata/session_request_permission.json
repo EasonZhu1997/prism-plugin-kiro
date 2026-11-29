@@ -1,0 +1,137 @@
+{
+  "method": "session/request_permission",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_prompt_approval.request_permission.reply1",
+      "proc": "p1",
+      "kind": "reply",
+      "outcome": "ok",
+      "elapsedMs": 9205,
+      "request": {
+        "_meta": {
+          "kiro": {
+            "askId": "pr-a525cd56-d571-4967-8a3c-5877af4672cf",
+            "askKind": "tool_call_approval",
+            "command": "echo hello > acpprobe.txt",
+            "consent": {
+              "askType": "implicit",
+              "capability": "shell",
+              "resource": "echo hello > acpprobe.txt",
+              "scopes": [
+                "session",
+                "workspace",
+                "user"
+              ],
+              "triggeringResource": "echo hello > acpprobe.txt",
+              "workspaceRoot": "/workspace/project"
+            },
+            "consentRound": 1,
+            "requester": {
+              "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+            },
+            "toolId": "run_command"
+          }
+        },
+        "options": [
+          {
+            "kind": "allow_once",
+            "name": "Allow",
+            "optionId": "accept"
+          },
+          {
+            "kind": "allow_always",
+            "name": "Always allow",
+            "optionId": "always-accept"
+          },
+          {
+            "kind": "reject_once",
+            "name": "Deny",
+            "optionId": "reject"
+          },
+          {
+            "kind": "reject_always",
+            "name": "Always deny",
+            "optionId": "always-reject"
+          }
+        ],
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+        "toolCall": {
+          "status": "pending",
+          "title": "echo hello > acpprobe.txt",
+          "toolCallId": "run_command_toolu_bdrk_01Atuv7tp5Zx9Q8x2NQ5y8EB"
+        }
+      },
+      "result": {
+        "outcome": {
+          "optionId": "accept",
+          "outcome": "selected"
+        }
+      },
+      "notifications": [
+        {
+          "id": 1,
+          "jsonrpc": "2.0",
+          "method": "session/request_permission",
+          "params": {
+            "_meta": {
+              "kiro": {
+                "askId": "pr-a525cd56-d571-4967-8a3c-5877af4672cf",
+                "askKind": "tool_call_approval",
+                "command": "echo hello > acpprobe.txt",
+                "consent": {
+                  "askType": "implicit",
+                  "capability": "shell",
+                  "resource": "echo hello > acpprobe.txt",
+                  "scopes": [
+                    "session",
+                    "workspace",
+                    "user"
+                  ],
+                  "triggeringResource": "echo hello > acpprobe.txt",
+                  "workspaceRoot": "/workspace/project"
+                },
+                "consentRound": 1,
+                "requester": {
+                  "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                },
+                "toolId": "run_command"
+              }
+            },
+            "options": [
+              {
+                "kind": "allow_once",
+                "name": "Allow",
+                "optionId": "accept"
+              },
+              {
+                "kind": "allow_always",
+                "name": "Always allow",
+                "optionId": "always-accept"
+              },
+              {
+                "kind": "reject_once",
+                "name": "Deny",
+                "optionId": "reject"
+              },
+              {
+                "kind": "reject_always",
+                "name": "Always deny",
+                "optionId": "always-reject"
+              }
+            ],
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "toolCall": {
+              "status": "pending",
+              "title": "echo hello > acpprobe.txt",
+              "toolCallId": "run_command_toolu_bdrk_01Atuv7tp5Zx9Q8x2NQ5y8EB"
+            }
+          }
+        }
+      ],
+      "note": "探针要求的无害命令"
+    }
+  ]
+}

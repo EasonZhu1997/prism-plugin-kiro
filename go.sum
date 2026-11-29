@@ -1,0 +1,4 @@
+github.com/Rokid-Prism/prism-plugin-sdk v0.1.2-0.20261126035615-cbc423164701 h1:7WjhuDZecZPq+PoAPPSgez7w/jvjixnsX1QWvXfMUo0=
+github.com/Rokid-Prism/prism-plugin-sdk v0.1.2-0.20261126035615-cbc423164701/go.mod h1:IRFNU7Aaz4IoGq1rJHSit2Pjig5c576ekAxv39OdxbA=
+github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=

@@ -1,0 +1,10 @@
+# 全部文本文件在仓库与工作区都使用 LF，不受本机 core.autocrlf 设置影响。
+* text=auto eol=lf
+
+# 二进制文件不做换行转换，也不按文本比较差异。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary

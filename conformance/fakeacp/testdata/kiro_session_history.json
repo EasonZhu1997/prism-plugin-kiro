@@ -1,0 +1,24 @@
+{
+  "method": "_kiro/session/history",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_history_new_session",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 3,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "exitAfterStdinClosed": {
+    "p1": {
+      "exitAfterMs": 45,
+      "forced": false,
+      "stdoutEofAfterMs": 42
+    },
+    "p2": {
+      "exitAfterMs": 35,
+      "forced": false,
+      "stdoutEofAfterMs": 31
+    },
+    "p3": {
+      "exitAfterMs": 33,
+      "forced": false,
+      "stdoutEofAfterMs": 29
+    },
+    "p4": {
+      "exitAfterMs": 38,
+      "forced": false,
+      "stdoutEofAfterMs": 33
+    }
+  },
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "status": "已实测",
+  "stderr": {
+    "p1": [
+      "Warning: Kiro CLI is running as Administrator. Tools and commands have elevated access to files and system settings. Restart in a terminal without administrator privileges unless elevated access is intentional.",
+      "Hide this warning: kiro-cli settings app.warnOnElevatedPrivileges false"
+    ],
+    "p2": [
+      "Warning: Kiro CLI is running as Administrator. Tools and commands have elevated access to files and system settings. Restart in a terminal without administrator privileges unless elevated access is intentional.",
+      "Hide this warning: kiro-cli settings app.warnOnElevatedPrivileges false"
+    ],
+    "p3": [
+      "Warning: Kiro CLI is running as Administrator. Tools and commands have elevated access to files and system settings. Restart in a terminal without administrator privileges unless elevated access is intentional.",
+      "Hide this warning: kiro-cli settings app.warnOnElevatedPrivileges false"
+    ],
+    "p4": [
+      "Warning: Kiro CLI is running as Administrator. Tools and commands have elevated access to files and system settings. Restart in a terminal without administrator privileges unless elevated access is intentional.",
+      "Hide this warning: kiro-cli settings app.warnOnElevatedPrivileges false"
+    ]
+  }
+}
