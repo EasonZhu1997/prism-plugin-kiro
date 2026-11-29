@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -93,7 +94,7 @@ func versionValid(v string) bool {
 type VersionCheckerConfig struct {
 	// Run 执行 `<path> --version` 并返回 stdout 的内容，ctx 带有 Timeout 的期限。默认用 os/exec 执行，
 	// stdin 与 stderr 接空设备：不读取插件自己的 stdin（那是 Hub 的 PluginBridge 管道），也不读取 stderr
-	// （以管理员身份运行时 kiro-cli 会在 stderr 输出提权警告）。
+	// （以管理员身份运行时 kiro-cli 会在 stderr 输出提权警告）；Windows 上不带控制台窗口运行（versionConfigure）。
 	Run func(ctx context.Context, path string) ([]byte, error)
 	// Stat 返回可执行文件的状态（跟随符号链接），默认 os.Stat。
 	Stat func(string) (fs.FileInfo, error)
@@ -256,15 +257,23 @@ func (c *VersionChecker) note(path, version string, err error, output string) {
 	c.log.Warn(versionMsgFailed, fields...)
 }
 
-// versionExec 是默认的执行函数：以 os/exec 运行 `<path> --version`，只收集 stdout。stdin 与 stderr 为 nil，
-// 即接空设备。ctx 结束时结束该进程，之后至多再等 versionWaitDelay 关闭输出管道。
+// versionExec 是默认的执行函数：以 os/exec 运行 `<path> --version`（versionCommand），只收集 stdout。
 func versionExec(ctx context.Context, path string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, path, "--version")
 	out := &versionOutput{}
-	cmd.Stdout = out
-	cmd.WaitDelay = versionWaitDelay
+	cmd := versionCommand(ctx, path, out)
 	err := cmd.Run()
 	return out.buf.Bytes(), err
+}
+
+// versionCommand 返回执行 `<path> --version` 的命令：stdout 写入 out，stdin 与 stderr 为 nil，即接空设备；ctx 结束时
+// 结束该进程，之后至多再等 versionWaitDelay 关闭输出管道。平台相关的设置由 versionConfigure 完成（Windows 上不带
+// 控制台窗口运行）。
+func versionCommand(ctx context.Context, path string, out io.Writer) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Stdout = out
+	cmd.WaitDelay = versionWaitDelay
+	versionConfigure(cmd)
+	return cmd
 }
 
 // versionOutput 收集 stdout，超过 versionMaxOutput 的部分丢弃，不让异常的输出占用内存。

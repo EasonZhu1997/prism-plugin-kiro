@@ -141,15 +141,16 @@ type TurnSnapshot struct {
 	Record TurnRecord
 }
 
-// Turn 是插件发起的一次 session/prompt（需求 10、14）。从写出 prompt 到响应或错误到达之前，它是该会话的
-// Active_Turn；结束后在保留期内仍可按 Run_ID 查到。
+// Turn 是插件发起的一次 session/prompt（需求 10、14）。从 Prompt 登记它（会话空闲时在排队等待发送锁之前，否则在取得
+// 发送锁之后）到 prompt 的响应或错误到达之前，它是该会话的 Active_Turn：prompt 写出之前（排队、加载会话或正在写出）
+// 收到的中断记为待取消，写出之后立即补发 session/cancel；prompt 没能写出时撤销它，不留终态记录。开始写出 prompt 时才记为
+// 该会话最近一次 Turn、可以按 Run_ID 查到，结束后在保留期内仍可查到。
 type Turn struct {
 	m         *SessionManager
 	s         *sessState
 	runID     string
 	sessionID string
 	startedAt time.Time
-	epoch     uint64
 	prompt    []ContentBlock
 
 	acked    chan struct{} // Prompt_Acknowledgement
@@ -157,9 +158,10 @@ type Turn struct {
 	done     chan struct{} // 收尾完成
 
 	// 以下字段由 SessionManager.mu 保护。
+	epoch         uint64       // 写出 prompt 时的进程代数（commitTurnLocked 记下）
 	handle        PromptHandle // prompt 写出之后才有
 	ackWaiting    bool         // Prompt 仍在等待受理
-	cancelPending bool         // 写出 prompt 之前收到中断：写出之后补发 session/cancel
+	cancelPending bool         // 写出 prompt 之前（排队、加载或正在写出）收到中断：写出之后补发 session/cancel
 	ackedFlag     bool
 	ended         bool
 	record        TurnRecord
@@ -297,9 +299,13 @@ type PromptParams struct {
 
 // Prompt 在会话上发起一个由插件发起的 Turn（需求 10.1–10.5、10.9）。
 //
-// 在该会话的发送锁下依次：检查 Active_Turn（已有时返回 *SessionBusyError，不写出任何请求）、确保会话已打开（未打开
-// 时以 replayLimit 加载，并为 Turn 取得一个使用计数）、登记 Turn 并分配 Run_ID、写出 session/prompt；写出之后立即
-// 释放发送锁，等待受理时不持锁（设计 Concurrency Model）。随后等待 Prompt_Acknowledgement：
+// 会话没有 Active_Turn 时立即登记 Turn 并分配 Run_ID：此后排队等待发送锁与加载会话期间，它就是该会话的 Active_Turn，
+// Interrupt 可以记下待取消（需求 15.1）。然后在该会话的发送锁下依次：检查 Active_Turn（另一个 Turn 进行中时返回
+// *SessionBusyError，不写出任何请求；开始时会话忙、取得发送锁时已空闲则在此登记）、确保会话已打开（未打开时以
+// replayLimit 加载，并为 Turn 取得一个使用计数）、把 Turn 记为该会话最近一次 Turn、写出 session/prompt；写出之前已
+// 收到中断时随即补发 session/cancel。写出之后立即释放发送锁，等待受理时不持锁（设计 Concurrency Model）。prompt
+// 没能写出（等待发送锁或加载超时、加载失败、SessionManager 关闭、写出出错）时撤销 Turn，待取消随之作废。随后等待
+// Prompt_Acknowledgement：
 //   - 收到受理时返回 Turn（IsAcked 为 true）。
 //   - ctx 先结束时返回尚未受理的 Turn（IsAcked 为 false），Turn 继续跟踪（需求 10.4）。
 //   - prompt 在受理之前以错误结束时返回该错误（已分类，例如 *SessionHeldElsewhereError），Turn 记为 Refused；返回
@@ -314,14 +320,15 @@ func (m *SessionManager) Prompt(ctx context.Context, p PromptParams) (*Turn, err
 	if _, _, err := promptBlocks(p.Prompt); err != nil {
 		return nil, err
 	}
-	s, err := m.stateForUse(p.SessionID)
+	s, queued, err := m.queueTurn(p)
 	if err != nil {
 		return nil, err
 	}
 	if err := m.lockSession(ctx, s); err != nil {
+		m.withdrawTurn(queued)
 		return nil, err
 	}
-	t, lease, err := m.startTurnLocked(ctx, s, p)
+	t, lease, err := m.startTurnLocked(ctx, s, p, queued)
 	if err != nil {
 		return nil, err
 	}
@@ -329,19 +336,39 @@ func (m *SessionManager) Prompt(ctx context.Context, p PromptParams) (*Turn, err
 	return m.waitAck(ctx, t)
 }
 
-// startTurnLocked 在持有 s 的发送锁时检查 Active_Turn、确保会话已打开、登记 Turn 并写出 session/prompt。
-// 返回之前总会释放发送锁（加载超时时发送锁交给后台加载）。
-func (m *SessionManager) startTurnLocked(ctx context.Context, s *sessState, p PromptParams) (*Turn, *SessionLease, error) {
+// queueTurn 在 Prompt 开始时（等待发送锁之前）取得会话的状态：会话没有 Active_Turn 时登记一个新的 Turn 并返回它，
+// 否则返回 nil，取得发送锁之后再判断。SessionManager 已关闭时返回 ErrSessionManagerClosed。
+func (m *SessionManager) queueTurn(p PromptParams) (*sessState, *Turn, error) {
 	m.mu.Lock()
-	if a := s.active; a != nil {
-		m.mu.Unlock()
-		s.unlock()
-		return nil, nil, &SessionBusyError{SessionID: s.id, RunID: a.runID}
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, nil, ErrSessionManagerClosed
+	}
+	s := m.stateLocked(p.SessionID)
+	if s.active != nil {
+		return s, nil, nil
+	}
+	return s, m.newTurnLocked(s, p.Prompt), nil
+}
+
+// startTurnLocked 在持有 s 的发送锁时确保 Turn 已登记（t 为 nil 时检查 Active_Turn 并登记）、确保会话已打开、把 Turn
+// 记为最近一次 Turn 并写出 session/prompt；写出之前已收到中断时随即补发 session/cancel。返回之前总会释放发送锁（加载
+// 超时时发送锁交给后台加载）；出错时撤销 Turn。
+func (m *SessionManager) startTurnLocked(ctx context.Context, s *sessState, p PromptParams, t *Turn) (*Turn, *SessionLease, error) {
+	m.mu.Lock()
+	if t == nil {
+		if a := s.active; a != nil {
+			m.mu.Unlock()
+			s.unlock()
+			return nil, nil, &SessionBusyError{SessionID: s.id, RunID: a.runID}
+		}
+		t = m.newTurnLocked(s, p.Prompt)
 	}
 	m.mu.Unlock()
 
 	lease, handedOff, err := m.openLocked(ctx, s, p.Cwd)
 	if err != nil {
+		m.withdrawTurn(t)
 		if !handedOff {
 			s.unlock()
 		}
@@ -350,12 +377,13 @@ func (m *SessionManager) startTurnLocked(ctx context.Context, s *sessState, p Pr
 
 	m.mu.Lock()
 	if m.closed {
+		m.dropTurnLocked(t)
 		m.mu.Unlock()
 		s.unlock()
 		lease.Release()
 		return nil, nil, ErrSessionManagerClosed
 	}
-	t := m.newTurnLocked(s, p.Prompt)
+	m.commitTurnLocked(t)
 	m.mu.Unlock()
 
 	h, err := m.client.Prompt(ctx, s.id, p.Prompt)
@@ -384,7 +412,8 @@ func (m *SessionManager) startTurnLocked(ctx context.Context, s *sessState, p Pr
 	return t, lease, nil
 }
 
-// newTurnLocked 登记一个新的 Active_Turn，分配 Run_ID，并把 prompt 记入会话正文（Kiro 不回显用户消息）。
+// newTurnLocked 登记一个新的 Active_Turn 并分配 Run_ID（prompt 尚未写出）。写出之前由 commitTurnLocked 把它记为最近一次
+// Turn 并记入会话正文；没能写出时由 dropTurnLocked 撤销。
 func (m *SessionManager) newTurnLocked(s *sessState, prompt []ContentBlock) *Turn {
 	m.pruneLocked()
 	m.runSeq++
@@ -394,16 +423,23 @@ func (m *SessionManager) newTurnLocked(s *sessState, prompt []ContentBlock) *Tur
 		runID:      m.runBase + strconv.FormatUint(m.runSeq, 10),
 		sessionID:  s.id,
 		startedAt:  m.now(),
-		epoch:      m.epoch,
 		prompt:     sessStripPrompt(prompt),
 		acked:      make(chan struct{}),
 		finished:   make(chan struct{}),
 		done:       make(chan struct{}),
 		ackWaiting: true,
 		toolIndex:  map[string]*ToolCallState{},
-		prevLatest: s.latest,
 	}
 	s.active = t
+	return t
+}
+
+// commitTurnLocked 在写出 prompt 之前（持有发送锁、会话已打开）记下当时的进程代数，把 Turn 记为该会话最近一次 Turn 并按
+// Run_ID 登记，再把 prompt 记入会话正文（Kiro 不回显用户消息；加载会清空正文，所以在加载之后才记入）。
+func (m *SessionManager) commitTurnLocked(t *Turn) {
+	s := t.s
+	t.epoch = m.epoch
+	t.prevLatest = s.latest
 	s.latest = t
 	m.turns[t.runID] = t
 	if s.opened {
@@ -416,10 +452,20 @@ func (m *SessionManager) newTurnLocked(s *sessState, prompt []ContentBlock) *Tur
 			})
 		}
 	}
-	return t
 }
 
-// dropTurnLocked 撤销没有写出 prompt 的 Turn。
+// withdrawTurn 撤销没有写出 prompt 的 Turn（见 dropTurnLocked）；t 为 nil 时不做任何事。
+func (m *SessionManager) withdrawTurn(t *Turn) {
+	if t == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dropTurnLocked(t)
+}
+
+// dropTurnLocked 撤销没有写出 prompt 的 Turn：让出 Active_Turn（记下的待取消随之作废），已经 commitTurnLocked 的再恢复
+// 之前的最近一次 Turn、删去按 Run_ID 的登记与正文中的 prompt。
 func (m *SessionManager) dropTurnLocked(t *Turn) {
 	s := t.s
 	if s.active == t {
@@ -560,7 +606,9 @@ func (m *SessionManager) endTurn(h SessionHooks, t *Turn, lease *SessionLease) {
 
 // Interrupt 中断会话上由插件发起的 Active_Turn（需求 15.1–15.4）：先以 cancelled 回复该会话全部待处理的审批，再
 // 发送 session/cancel 通知。不获取发送锁，也不等待 Turn 结束：发出 cancel 之后该 Turn 仍是 Active_Turn，直到
-// prompt 的响应或错误到达，之后照常收尾并关闭会话。会话没有 Active_Turn 时返回 false，不向 Kiro CLI 发送任何请求。
+// prompt 的响应或错误到达，之后照常收尾并关闭会话。prompt 还没有写出（Prompt 正在排队等待发送锁、加载会话或写出
+// prompt）时只记下待取消、此刻不发请求，由 Prompt 在写出之后立即补发 session/cancel，Turn 以 interrupted 结束；prompt
+// 最终没能写出时什么也不发。会话没有 Active_Turn 时返回 false，不向 Kiro CLI 发送任何请求。
 func (m *SessionManager) Interrupt(ctx context.Context, sessionID string) (bool, error) {
 	m.mu.Lock()
 	s := m.sessions[sessionID]
@@ -572,7 +620,7 @@ func (m *SessionManager) Interrupt(ctx context.Context, sessionID string) (bool,
 	list := m.takeApprovalsLocked(s, nil)
 	written := t.handle != nil
 	if !written {
-		t.cancelPending = true // prompt 正在写出：写出之后由 Prompt 补发 session/cancel
+		t.cancelPending = true // prompt 排队、加载或正在写出：写出之后由 Prompt 补发 session/cancel
 	}
 	m.mu.Unlock()
 	if len(list) > 0 {
@@ -586,7 +634,9 @@ func (m *SessionManager) Interrupt(ctx context.Context, sessionID string) (bool,
 
 // ---- 查询与保留 ----
 
-// ActiveTurn 返回会话上由插件发起的 Active_Turn（已登记、尚未收到 prompt 的响应或错误）。
+// ActiveTurn 返回会话上由插件发起的 Active_Turn：已由 Prompt 登记（包括 prompt 写出之前排队等待发送锁、加载会话的
+// 阶段）、尚未收到 prompt 的响应或错误。prompt 写出之前的 Turn 可能因没能写出而被撤销，它的 Done 不会关闭，也查不到
+// 终态记录；等待 Turn 结束应按 Run_ID（Turn）或以 LatestTurn 取得，两者只返回开始写出 prompt 之后的 Turn。
 func (m *SessionManager) ActiveTurn(sessionID string) (*Turn, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
