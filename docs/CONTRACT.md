@@ -18,7 +18,7 @@
 | 日期 | 2026-11-29 |
 | 运行 | 第一轮：唯一的 prompt 因账户月度额度用尽被拒。补测：一次 `-no-prompt` 演练；正式探测 1 发送 3 个 prompt（approval、cancel、image）；正式探测 2 发送 2 个 prompt（reply、conflict，用户另行授权）。每轮都启动多个 kiro-cli 进程，结论互相一致 |
 | 3.7.1 的观察 | 2026-11-30，本机 kiro-cli 自动更新到 3.7.1（`kiro-cli --version` 输出 `kiro-cli 3.7.1`）。没有重新运行探针，夹具仍是 3.7.0 的记录。冒烟测试覆盖的场景都通过（图片场景的判定方法改过一次，见“session/cancel”），另观察到：推理强度按模型出现（见“session/new”与“session/set_config_option”），模型目录从 8 个增加到 22 个，被中断的请求留在会话上下文中 |
-| Hub 安装验证 | Prism Hub 0.1.24 桌面端，Windows x64：以本地路径安装插件并开启远程访问，结论见“后续决定”的 D12 |
+| Hub 安装验证 | Prism Hub 0.1.24 桌面端，Windows x64：以本地路径安装插件并开启远程访问，结论见“后续决定”的 D12；开启远程访问后观察 Hub 日志得到的结论见 D13 |
 
 重新运行（需要额度）：
 
@@ -398,7 +398,7 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 - **D2 释放占用（#3）**：插件空闲时从不持有占用。插件发起的 Turn 结束后（prompt 响应或错误到达、终态事件已推送、待处理审批已以 cancelled 收敛）立即 session/close；只为读取而加载的会话（历史流、verifyVisibility、需要加载才能执行的切换动作）用完立即关闭；新建的会话（startSessionWithMessage、草稿启动）在首个 Turn 结束后关闭；adapter.close 关闭全部会话。每次 send 按需重新加载（实测 10–120 ms）。插件有 Active_Turn 的会话不因读取而关闭。README 的已知限制写明：Prism 发起的任务进行中，Kiro IDE 与 Kiro CLI 不能在该会话发消息；会话在其他 Kiro 客户端打开时 Prism 返回 session_in_use；Kiro IDE 是否使用同一套占用机制未测。
 - **D3 推理强度（#5）**：Manifest 保留 `runtime_controls.native.reasoning: stable`。Hub 对 stable 种类原样透传插件给出的 current_reasoning 与 reasoning_options；只有 Option_Catalog 中有 effortLevel 配置项时，插件才给出这些选项与 reasoning.switch，否则省略，Panel 不显示可选项。3.7.1 起 effortLevel 按模型出现，草稿的处理见“后续决定”的 D11。
 - **D4 模式映射（#8）**：当前模式为 spec 或 quick-spec 时 plan_mode.enabled 为 true，为其他模式（plan、bug-fix、autonomous 或 agent 资源提供的模式）时为 false。plan.set(enabled=true) 切到 quick-spec，会话未公布 quick-spec 时用 spec，两者都没有则不提供 plan_mode；plan.set(enabled=false) 切到 vibe，未公布 vibe 时不提供该动作。当前为其他模式时，plan.set(true) 同样切到 quick-spec。草稿控件按同一规则映射。模式目录同时读取 modes 与 category 为 mode 的配置项（#7），不写死模式列表。
-- **D5 Active 判定（#9）**：listSessions 中 Active 仅在插件对该会话有 Active_Turn，或 session/list 的 status 为 in_progress、waiting_on_user 时为 true。status 只反映本进程，无法知道其他客户端是否正在运行，这一点写入已知限制。
+- **D5 Active 判定（#9）**：listSessions 中 Active 仅在插件对该会话有 Active_Turn，或 session/list 的 status 为 in_progress、waiting_on_user 时为 true。status 只反映本进程，无法知道其他客户端是否正在运行，这一点写入已知限制。会话目录中显示的运行状态（会话提示 metadata 中的 status）见“后续决定”的 D13。
 - **D6 -32000 错误（#10）**：按 `data.errorType`（没有 data 时按 message）区分。UsageLimitReachedError 映射为 run.failed，中文说明“Kiro 账户本月用量已达上限，请升级套餐或下月再试”，不进诊断（诊断保持 ready）。SignInRequiredError 与令牌无效映射为诊断 needs_configuration，detail 提示在终端运行 `kiro-cli login`，对应操作返回中文错误。SessionHeldElsewhereError 见 D1。
 - **D7 权限控件（#11）**：新增范围，使工具审批能在 Prism 中使用。Manifest 增加 `runtime_controls.native.permission: stable`。permission_options 来自会话 configOptions 中 id 为 autopilot 的配置项（on 为“自动执行（Autopilot）”，off 为“修改前请求审批（Supervised）”），current_permission 取 currentValue，动作 permission.switch 调用 session/set_config_option（configId 为 autopilot）。会话没有该配置项时省略。草稿在目录中有该项时提供权限控件，在 session/new 之后、首个 prompt 之前用 session/set_config_option 应用；插件不改变 Kiro 的默认值。目标不在选项中时返回 control_target_stale。真实冒烟的审批场景先把测试会话设为 Supervised，冒烟同时覆盖权限切换。
 - **D8 历史流（#14、#16、#18）**：readHistoryStream 与 verifyVisibility 以 `_meta.kiro.replayLimit` 调用 session/load，取得最近的行与 replayWindow 游标，再用 `_kiro/session/history`（必须带 beforeMessageId）向前翻页，直到凑够所需 Turn 或 hasMore 为 false，读完按 D2 关闭。回放只用于重建状态。跳过合成收尾（boundarySource 为 recovered，或 messageId 以 `-synthetic` 结尾），该 Turn 显示为“可能仍在其他客户端进行”。历史与事件中的图片只保留 name、mime_type 与 kind=image，删除 base64，并计入 2 MiB 预算。
@@ -409,7 +409,7 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 
 ## 后续决定
 
-检查点 6 之后，真实冒烟测试（kiro-cli 3.7.1）与 Hub 0.1.24 的本地安装验证又带来两项决定，需求、设计与任务已据此修改。
+检查点 6 之后，真实冒烟测试（kiro-cli 3.7.1）、Hub 0.1.24 的本地安装验证，以及开启远程访问后对 Hub 日志的观察，又带来三项决定，需求、设计与任务已据此修改。
 
 - **D11 草稿的推理强度**（依据：冒烟测试。3.7.1 按模型公布 effortLevel，插件只知道最近一次 Option_Catalog 中当前模型的推理强度取值；`_meta.kiro.effortLevel` 没有测试）：
   - 草稿的有效模型是用户在草稿中明确选择的模型；没有选择时，取最近一次目录的当前模型。
@@ -420,6 +420,16 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 - **D12 冷启动 probe**（依据：Hub 0.1.24 安装验证。Hub 开启远程访问时只 probe 一次，超时 15 秒，插件不可用时开启失败；Hub 在每次操作前也会 probe。probe 不等待的话，首次开启远程访问与 Hub 重启后的第一条消息都会因诊断仍是 connecting 而失败）：
   - 首次启动或重启正在进行时（还没收到 Initialize_Result，或确认连接的 session/list 还没完成），probe 最多等待 5 秒，等诊断离开 connecting 再返回。实测 initialize 在 0.9 到 2.6 秒内返回（3.7.1 冒烟中约 1.2 秒），通常能在 5 秒内就绪。
   - 诊断已是 ready、硬失败（例如未找到 kiro-cli）与退避等待期间，照旧立即返回；probe 的总上限仍为 10 秒。
+- **D13 刷新类事件改用 session.info**（依据：为 Kiro 开启远程访问后观察 Hub 0.1.24 的日志，再对照 Hub 0.1.24 的源码）：
+  - 现象：插件对订阅的会话每 25 秒左右轮询一次 session/list，发现会话有更新（例如该会话正在 Kiro IDE 中活跃）就推送 session.updated，summary 为“Kiro 会话已更新”。Hub 把这类事件当作对话消息转发，Panel 中这个会话每 25 秒左右多出一条消息；当天的 Hub 日志记录了 100 条这样的事件。
+  - 依据（Hub 0.1.24 源码，都在 internal/bridge/ 下）：reverse_sync.go 的 handleEvent（会话事件的处理在约 431–534 行）对每个事件都先应用 payload 中的 detail_snapshot 与 session_hint（publishWatcherProjection），然后只屏蔽 type 为 session.info 的事件（约 760 行的 shouldSuppressConversationEvent），其余事件都作为对话事件发给 Panel。消息文本依次取 payload 的 text、delta、message、content、item，都没有时用 summary（router.go 约 2408 行的 assistantTextFromEvent）。session_hint 由 reverse_sync.go 约 632 行的 indexHintFromPluginEvent 解析，metadata 也取自提示，然后整条替换会话目录中的条目（snapshot_publisher.go 的 PublishIndexHint）。目录状态只读 metadata 的 status，其次 task_status（conversation_index.go 约 238 行）：waiting_approval 为待审批，running 或 waiting 为运行中，其余为空闲。
+  - 决定：
+    1. 只用来刷新 Hub 目录条目或缓存详情、不带新对话内容的事件，type 改为 session.info，status、summary 与 payload 不变。涉及的事件：轮询发现的标题、updatedAt 或 status 变化（包括推送删除之后会话又出现在列表中）；没有已受理的插件 Turn 时的目录变化（模式、模型、推理强度或权限设置变化，包括 session/load 之后的变化）；prompt 未被受理（加载失败或超时，或在受理之前返回错误）之后的详情刷新；切换成功之后的详情刷新；重命名。
+    2. 以下事件保持原类型：Turn 的进度（run.started，以及回复片段与工具步骤的 session.updated）；Turn 进行中（已受理、带 run_id）的目录变化与刷新，仍为 session.updated，已有回复时 payload.text 带截至此刻的回复，避免 Hub 的转发路径（router.go 的 handleNativeEvent）用 summary 覆盖已经显示的流式回复；run.*；approval.*；session.deleted。
+    3. session_hint 带 metadata，内容与 listSessions 的 NativeSessionHint.Metadata 相同（agent_mode、source、status），由同一个函数生成。提示不带 metadata 时，每个带提示的事件都会清掉目录条目中 listSessions 给出的 agent_mode、source 与 status，会话列表的状态随之来回跳。终态事件的 status 按 Turn 结束之后的状态给出，不计 Turn 进行中读到的 in_progress，也不计该 Turn 仍待收敛的审批。
+    4. 会话提示的 status：插件对该会话有待处理的审批时为 waiting_approval；否则插件有 Active_Turn，或 Kiro 报告的 status 为 in_progress、waiting_on_user 时为 running；其余情况不设，Hub 显示为空闲。与之前相比只改了一处：Kiro 的 waiting_on_user 以前映射为 waiting_approval，现在映射为 running。waiting_approval 只按插件记录的待处理审批给出，因为 Prism 只能回复这些审批；status 只反映插件自己的 kiro-cli 进程（见“session/list”），Kiro 报告 waiting_on_user 而插件没有记录待处理的审批时（例如审批刚回复或刚收敛，列表还没有反映），Prism 没有可以回复的审批，因此显示为运行中，与 Active 的判定一致。listSessions 的 Active 规则（D5）不变。
+    5. 订阅队列积压时，session.info 与带 session_hint 的 session.updated 一样尽量保留，先丢弃最旧的进度事件。
+  - 验证：一致性驱动全程检查收到的 Plugin_Event，不得有既无 text 又无 run_id 的 session.updated；切换与重命名之后的刷新事件应为 session.info。real_smoke.py 对这两类刷新同样检查 session.info。
 
 ## 夹具清单与格式
 
