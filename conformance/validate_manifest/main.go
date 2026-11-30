@@ -103,18 +103,36 @@ func run(args []string, out io.Writer) int {
 	return exitOK
 }
 
-// displayPath 把路径开头的用户主目录写作 ~，避免在控制台与 CI 日志中写出本机用户名。
+// displayPath 把路径开头的用户主目录写作 ~，避免在控制台与 CI 日志中写出本机用户名。Windows 上主目录还可能以 8.3
+// 短路径出现（系统临时目录 %TEMP% 常以这种形式给出，t.TempDir 与 os.TempDir 的结果随之如此），因此同时识别它；
+// Windows 上的比较不区分大小写，并把正斜杠与反斜杠视为同一种分隔符。
 func displayPath(p string) string {
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" || len(p) < len(home) {
+	if err != nil || home == "" {
 		return p
+	}
+	for _, h := range []string{home, shortPath(home)} {
+		if rest, ok := cutHomePrefix(p, h); ok {
+			return "~" + rest
+		}
+	}
+	return p
+}
+
+// cutHomePrefix 在 p 以主目录 home 开头（之后紧跟路径分隔符或到达结尾）时返回其余部分。
+func cutHomePrefix(p, home string) (string, bool) {
+	if home == "" || len(p) < len(home) {
+		return "", false
 	}
 	prefix := p[:len(home)]
-	same := prefix == home || (runtime.GOOS == "windows" && strings.EqualFold(prefix, home))
-	if !same || (len(p) > len(home) && !os.IsPathSeparator(p[len(home)])) {
-		return p
+	same := prefix == home
+	if !same && runtime.GOOS == "windows" {
+		same = strings.EqualFold(filepath.ToSlash(prefix), filepath.ToSlash(home))
 	}
-	return "~" + p[len(home):]
+	if !same || (len(p) > len(home) && !os.IsPathSeparator(p[len(home)])) {
+		return "", false
+	}
+	return p[len(home):], true
 }
 
 // pathError 去掉 *fs.PathError 中重复的路径（其中可能含用户主目录），只留下原因。

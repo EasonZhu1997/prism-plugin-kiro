@@ -236,7 +236,7 @@ func TestPluginReleaseMetadata(t *testing.T) {
 
 // 覆盖：需求 2.5、23.4（命令行：通过时退出码为 0；不符合 schema 时退出码为 1，逐条输出中文原因与字段路径；
 // 参数、文件或 schema 有问题时退出码为 2；省略 -schema 时使用锁定版本 SDK 的 manifest.schema.json；
-// 输出中不含用户主目录）
+// 输出中不含用户主目录，包括临时目录以 Windows 8.3 短路径给出时）
 func TestRun(t *testing.T) {
 	sdk := sdkConformance(t)
 	manifestSchema := filepath.Join(sdk, "manifest.schema.json")
@@ -278,7 +278,7 @@ func TestRun(t *testing.T) {
 		{"文件不存在", []string{"-schema", manifestSchema, "-manifest", filepath.Join(tmp, "missing.yaml")}, exitUsage, []string{"无法读取"}},
 		{"schema 含未实现的关键字", []string{"-schema", unsupported, "-manifest", repoManifest}, exitUsage, []string{`不支持的关键字 "oneOf"`}},
 	}
-	home, _ := os.UserHomeDir()
+	leaks := displayTestLeaks()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -290,8 +290,8 @@ func TestRun(t *testing.T) {
 					t.Errorf("输出应包含 %q，实际：\n%s", w, out.String())
 				}
 			}
-			if home != "" && strings.Contains(strings.ToLower(out.String()), strings.ToLower(home)) {
-				t.Errorf("输出不应包含用户主目录，实际：\n%s", out.String())
+			if displayTestLeaked(out.String(), leaks) {
+				t.Errorf("输出不应包含用户主目录（包括 Windows 的 8.3 短路径写法），实际：\n%s", out.String())
 			}
 		})
 	}
