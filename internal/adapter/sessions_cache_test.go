@@ -292,16 +292,27 @@ func TestSessionsCacheConcurrent(t *testing.T) {
 }
 
 // 覆盖：需求 8.2、8.3、8.4、8.8（会话到 NativeSessionHint 的字段映射；Active 当且仅当插件有 Active_Turn，或 status 为
-// in_progress、waiting_on_user，idle、failed、空串与未知值不算；没有 agentMode 时省略 agent_mode；缺少 source 的会话按
-// 本机会话处理，remote 不是本机会话；nativeSessionOf 的字段）
+// in_progress、waiting_on_user，idle、failed、空串与未知值不算，待处理审批不影响 Active；没有 agentMode 时省略 agent_mode；
+// 缺少 source 的会话按本机会话处理，remote 不是本机会话；Metadata 与 session_hint.metadata 由同一个函数
+// sessionsHintMetadata 生成，设计决定 D13；nativeSessionOf 的字段）
 func TestSessionsHintMapping(t *testing.T) {
 	updated := time.Date(2026, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
 	rec := kiro.SessionSummary{SessionID: "sess_map-1", Cwd: "/workspace/map", Title: " 标题 ", UpdatedAt: updated,
 		AgentMode: "quick-spec", Source: "local", Status: "idle", ExecutionTarget: "local"}
 	want := pluginbridge.NativeSessionHint{PluginID: PluginID, NativeSessionID: rec.SessionID, NativeThreadID: rec.SessionID,
 		Cwd: rec.Cwd, Title: rec.Title, LastActivityAt: updated, Metadata: map[string]string{"agent_mode": "quick-spec", "source": "local"}}
-	if got := sessionsHint(rec, false); !reflect.DeepEqual(got, want) {
+	if got := sessionsHint(rec, false, false); !reflect.DeepEqual(got, want) {
 		t.Errorf("sessionsHint = %+v，应为 %+v", got, want)
+	}
+	// Metadata 与 session_hint.metadata 由同一个函数生成，运行状态按 sessionsHintStatus 加入（设计决定 D13）。
+	for _, c := range []struct{ pluginTurn, pluginApproval bool }{{false, false}, {true, false}, {true, true}, {false, true}} {
+		got := sessionsHint(rec, c.pluginTurn, c.pluginApproval).Metadata
+		if wantMeta := sessionsHintMetadata(rec, c.pluginTurn, c.pluginApproval); !maps.Equal(got, wantMeta) {
+			t.Errorf("插件 Turn 为 %v、待处理审批为 %v 时 Metadata = %v，应为 sessionsHintMetadata 的结果 %v", c.pluginTurn, c.pluginApproval, got, wantMeta)
+		}
+		if status := sessionsHintStatus(rec.Status, c.pluginTurn, c.pluginApproval); got[sessionsMetaStatus] != status {
+			t.Errorf("插件 Turn 为 %v、待处理审批为 %v 时 Metadata.status = %q，应为 %q", c.pluginTurn, c.pluginApproval, got[sessionsMetaStatus], status)
+		}
 	}
 
 	for _, c := range []struct {
@@ -320,13 +331,16 @@ func TestSessionsHintMapping(t *testing.T) {
 		{"IN_PROGRESS", false, false},
 	} {
 		rec.Status = c.status
-		if got := sessionsHint(rec, c.pluginTurn).Active; got != c.active {
+		if got := sessionsHint(rec, c.pluginTurn, false).Active; got != c.active {
 			t.Errorf("status 为 %q、插件 Turn 为 %v 时 Active = %v，应为 %v", c.status, c.pluginTurn, got, c.active)
+		}
+		if got := sessionsHint(rec, c.pluginTurn, true).Active; got != c.active {
+			t.Errorf("status 为 %q、插件 Turn 为 %v 时 Active 不应受待处理审批影响，实际为 %v", c.status, c.pluginTurn, got)
 		}
 	}
 
 	bare := kiro.SessionSummary{SessionID: "sess_map-2"}
-	if got := sessionsHint(bare, false).Metadata; !maps.Equal(got, map[string]string{"source": "local"}) {
+	if got := sessionsHint(bare, false, false).Metadata; !maps.Equal(got, map[string]string{"source": "local"}) {
 		t.Errorf("没有 agentMode 与 source 的会话 Metadata = %v，应只有 source=local", got)
 	}
 	for source, local := range map[string]bool{"local": true, "": true, "remote": false, "cloud": false} {
@@ -341,9 +355,10 @@ func TestSessionsHintMapping(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 8.4、16.3（会话列表 Metadata.status 的取值：插件有待处理的审批或 status 为 waiting_on_user 时为
-// waiting_approval；否则插件有 Active_Turn 或 status 为 in_progress 时为 running；其余为空、不设该键。status 按原值
-// 比较；取值都是 Hub 归一后保持不变的写法）
+// 覆盖：需求 8.4、16.3（会话列表与 session_hint 的 Metadata.status 的取值，设计决定 D13：插件有待处理的审批时为
+// waiting_approval；否则插件有 Active_Turn，或 status 为 in_progress、waiting_on_user 时为 running（Kiro 的 waiting_on_user
+// 可能来自其他 Kiro 客户端，Prism 处理不了那边的等待，不显示为待审批）；其余为空、不设该键。status 按原值比较；取值都是
+// Hub 归一后保持不变的写法）
 func TestSessionsHintStatus(t *testing.T) {
 	for _, c := range []struct {
 		status         string
@@ -358,8 +373,10 @@ func TestSessionsHintStatus(t *testing.T) {
 		{"in_progress", false, false, "running"},
 		{"in_progress", true, false, "running"},
 		{"in_progress", true, true, "waiting_approval"},
-		{"waiting_on_user", false, false, "waiting_approval"},
-		{"waiting_on_user", true, false, "waiting_approval"},
+		{"waiting_on_user", false, false, "running"},
+		{"waiting_on_user", true, false, "running"},
+		{"waiting_on_user", true, true, "waiting_approval"},
+		{"waiting_on_user", false, true, "waiting_approval"},
 		{"failed", false, false, ""},
 		{"failed", true, false, "running"},
 		{"", false, false, ""},

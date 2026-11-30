@@ -703,9 +703,27 @@ func (a *adapter) rename(ctx context.Context, sid, name string) (pluginbridge.Co
 	payload := a.basePayloadLocked(s)
 	payload["session_hint"] = a.sessionHintLocked(s)
 	payload["detail_snapshot"] = a.detailLocked(s)
+	ev := a.refreshEventLocked(s, title, payload)
 	a.mu.Unlock()
-	a.push(sid, pluginbridge.PluginEvent{Type: "session.updated", Status: "idle", Summary: title, Payload: payload})
+	a.push(sid, ev)
 	return pluginbridge.ControlSessionResult{OK: true, Action: "rename", ThreadID: sid}, nil
+}
+
+// refreshEventLocked 构造只刷新目录条目或详情的事件（设计决定 D13）：会话有已受理的 Turn 时为 running 的 session.updated，
+// 带 run_id 与截至此刻的回复 text（不为空时）；否则为 idle 的 session.info，Hub 不把它显示为对话消息。STUB_FAULT 为
+// bare_session_updated 时改为既无 text 又无 run_id 的 idle session.updated（D13 之前的形状）。调用方必须持有 a.mu。
+func (a *adapter) refreshEventLocked(s *sess, summary string, payload map[string]any) pluginbridge.PluginEvent {
+	if a.fault == faultBareUpdate {
+		return pluginbridge.PluginEvent{Type: "session.updated", Status: "idle", Summary: summary, Payload: payload}
+	}
+	if r := s.run; r != nil && r.acked() {
+		payload["run_id"] = r.id
+		if text := clipRunes(r.reply.String(), 600); text != "" {
+			payload["text"] = text
+		}
+		return pluginbridge.PluginEvent{Type: "session.updated", Status: "running", Summary: summary, Payload: payload}
+	}
+	return pluginbridge.PluginEvent{Type: "session.info", Status: "idle", Summary: summary, Payload: payload}
 }
 
 func (a *adapter) deleteSession(ctx context.Context, sid string) (pluginbridge.ControlSessionResult, error) {

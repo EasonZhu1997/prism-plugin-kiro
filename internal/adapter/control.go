@@ -150,8 +150,9 @@ func targetEnabled(target any) (enabled, ok bool) {
 //     不变，详情保持切换前的值（需求 18.11）。成功时 Kiro 在响应之前已推送报告新取值的 config_option_update（实测，见
 //     testdata 的 session_set_config_option.json 与 session_set_mode.json；SessionManager 在连接的读取 goroutine 中按到达
 //     顺序处理，响应返回时目录已经更新）：返回 OK、DetailsConfirmed 为 true、Details 为刷新后的 Detail_Snapshot，并向订阅
-//     推送带它的 session.updated（需求 18.9、13.4）。目录没有反映新的取值时（实测不会发生）DetailsConfirmed 为 false、不
-//     推送：详情不写 Kiro 未报告的值（需求 18.2），之后到达的 config_option_update 由 events.go 推送。
+//     推送带它的 session.info（需求 18.9、13.4；有已受理的插件 Turn 时为 session.updated，见 controlPublishDetail）。目录
+//     没有反映新的取值时（实测不会发生）DetailsConfirmed 为 false、不推送：详情不写 Kiro 未报告的值（需求 18.2），之后
+//     到达的 config_option_update 由 events.go 推送。
 //
 // rename 与 delete 不加载会话、不计数（设计 Session Lease Release）：只在会话记录不在缓存中时调用 session/list，然后调用
 // 已公布的重命名或删除方法（kiro.ACPClient 在发送前检查是否公布，需求 5.6）。
@@ -236,8 +237,10 @@ func (a *Adapter) switchSessionOption(ctx context.Context, req pluginbridge.Cont
 // renameSession 执行 rename（需求 19.1、19.2、19.5）：Name 去除首尾空白后为空时返回参数错误，不调用 Kiro CLI；会话不在
 // session/list 中时返回 control_target_stale:；否则以去除首尾空白后的名称调用 _kiro/session/rename（不加载会话，未公布时
 // 不发送并返回中文说明）。成功后把会话记录的标题改为新名称写回缓存（取完整记录只改 Title，cwd 等保持不变），返回 OK 与
-// 刷新后的 Detail_Snapshot（DetailsConfirmed 为 true），并向订阅推送带 session_hint（新标题、cwd、last_activity_at）与
-// detail_snapshot 的 session.updated。
+// 刷新后的 Detail_Snapshot（DetailsConfirmed 为 true），并向订阅推送带 session_hint（新标题、cwd、last_activity_at，以及
+// 与 listSessions 相同的 metadata，见 sessionHintNow）与 detail_snapshot 的 session.info（需求 19.5；设计决定 D13：重命名
+// 只刷新 Hub 的会话目录与缓存详情，不在 Panel 的对话中显示；有已受理的插件 Turn 时为 session.updated，见
+// controlPublishDetail）。
 func (a *Adapter) renameSession(ctx context.Context, req pluginbridge.ControlSessionRequest) (pluginbridge.ControlSessionResult, error) {
 	sessionID := sessionIDOf(req.Session)
 	title := strings.TrimSpace(req.Name)
@@ -259,7 +262,7 @@ func (a *Adapter) renameSession(ctx context.Context, req pluginbridge.ControlSes
 	}
 	rec.SessionID, rec.Title = sessionID, title
 	a.rememberSession(rec)
-	a.controlPublishDetail(sessionID, controlSummaryRenamed, map[string]any{payloadSessionHint: sessionHint(rec, "")})
+	a.controlPublishDetail(sessionID, controlSummaryRenamed, map[string]any{payloadSessionHint: a.sessionHintNow(rec, "")})
 	return pluginbridge.ControlSessionResult{
 		OK:               true,
 		Action:           actionRename,
@@ -273,8 +276,8 @@ func (a *Adapter) renameSession(ctx context.Context, req pluginbridge.ControlSes
 // deleteSession 执行 delete（需求 19.3、19.4、19.6）：会话有插件发起的 Active_Turn 时返回 session_busy，不删除（发出任何
 // 请求之前检查，取得会话记录之后再检查一次）；会话不在 session/list 中时返回 control_target_stale:；否则调用已公布的删除
 // 方法（kiro.Client.DeleteSession：标准 session/delete，未公布时为 _kiro/session/delete；不加载会话）。成功后从缓存中移除
-// 会话记录，向订阅推送 session.deleted（session_hint 为删除前的完整记录、change 为 deleted，native_session 的 cwd 取自该
-// 记录），返回 OK。
+// 会话记录，向订阅推送 session.deleted（session_hint 为删除前的完整记录、change 为 deleted，带与 listSessions 相同的
+// metadata，native_session 的 cwd 取自该记录；类型保持 session.deleted，设计决定 D13），返回 OK。
 func (a *Adapter) deleteSession(ctx context.Context, req pluginbridge.ControlSessionRequest) (pluginbridge.ControlSessionResult, error) {
 	sessionID := sessionIDOf(req.Session)
 	if err := a.controlDeleteBusy(sessionID); err != nil {
@@ -302,7 +305,7 @@ func (a *Adapter) deleteSession(ctx context.Context, req pluginbridge.ControlSes
 	native["cwd"] = rec.Cwd
 	a.publishSessionEvent(sessionID, a.sessionEvent(sessionID, eventSessionDeleted, statusCompleted, controlSummaryDeleted, map[string]any{
 		payloadNativeSession: native,
-		payloadSessionHint:   sessionHint(rec, hintChangeDeleted),
+		payloadSessionHint:   a.sessionHintNow(rec, hintChangeDeleted),
 	}))
 	return pluginbridge.ControlSessionResult{OK: true, Action: actionDelete, ThreadID: sessionID, Message: controlMsgDeleted}, nil
 }
@@ -453,16 +456,24 @@ func (a *Adapter) controlDeleteBusy(sessionID string) error {
 	return sessionBusy(controlMsgDeleteBusy, &kiro.SessionBusyError{SessionID: sessionID, RunID: turn.RunID()})
 }
 
-// controlPublishDetail 向会话的订阅推送一条带最新 detail_snapshot 的 session.updated（需求 13.4、19.5）；extra 的键并入
-// payload（例如重命名的 session_hint）。会话有已受理的插件 Turn 时 status 为 running 并带 run_id（与 events.go 的目录事件
-// 一致，Hub 把它归入这次运行），否则为 idle。只读内存，不发 ACP 请求。
+// controlPublishDetail 向会话的订阅推送一条带最新 detail_snapshot 的刷新事件（需求 13.4、19.5；设计决定 D13）；extra 的键
+// 并入 payload（例如重命名的 session_hint）。只读内存，不发 ACP 请求。
+//   - 会话没有已受理的插件 Turn 时为 idle 的 session.info：切换与重命名只刷新 Hub 缓存的详情与会话目录，Hub 0.1.24 不把
+//     session.info 作为对话事件转给 Panel（internal/bridge/reverse_sync.go 的 shouldSuppressConversationEvent），用
+//     session.updated 时 summary 会显示为一条助手消息。
+//   - 有已受理的插件 Turn 时为 running 的 session.updated，带 run_id（与 events.go 的目录事件一致，Hub 把它归入这次运行），
+//     该 Turn 截至此刻的回复不为空时另带 text（前 600 个字符，与进度事件相同）：Hub 的转发路径（router.go 的
+//     handleNativeEvent）把这次运行的事件都当作同一条助手消息，只有 summary 的事件会覆盖已经显示的流式回复。
 func (a *Adapter) controlPublishDetail(sessionID, summary string, extra map[string]any) {
 	payload := map[string]any{payloadDetailSnapshot: a.detailSnapshot(sessionID)}
 	maps.Copy(payload, extra)
-	status := statusIdle
+	eventType, status := eventSessionInfo, statusIdle
 	if turn, ok := a.sm.ActiveTurn(sessionID); ok && turn.IsAcked() {
-		status = statusRunning
+		eventType, status = eventSessionUpdated, statusRunning
 		payload[payloadRunID] = turn.RunID()
+		if text := eventsReplySummary(turn.Snapshot().Reply); text != "" {
+			payload[payloadText] = text
+		}
 	}
-	a.publishSessionEvent(sessionID, a.sessionEvent(sessionID, eventSessionUpdated, status, summary, payload))
+	a.publishSessionEvent(sessionID, a.sessionEvent(sessionID, eventType, status, summary, payload))
 }

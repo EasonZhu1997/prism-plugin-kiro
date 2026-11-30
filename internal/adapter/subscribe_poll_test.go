@@ -1,9 +1,9 @@
 package adapter
 
 // 本文件测试 subscribe.go 的 session/list 轮询（任务 19.2）：以 kiro.ManualClock 推进轮询间隔，检查标题、updatedAt、status
-// 变化与会话消失后推送的 session.updated 与 session.deleted（带 session_hint）、多个订阅共用一次读取且同一时刻至多一次、
-// 没有订阅时停止轮询、插件发起的 Active_Turn 期间不比较，以及全程没有插件的 session/load。其他 Kiro 客户端的改动由同一
-// World 中另一个 Fake 实例经 ACP 完成（subscribeTestOtherClient）。共用的辅助在 subscribe_push_test.go。
+// 变化与会话消失后推送的 session.info（设计决定 D13）与 session.deleted（都带 session_hint）、多个订阅共用一次读取且同一
+// 时刻至多一次、没有订阅时停止轮询、插件发起的 Active_Turn 期间不比较，以及全程没有插件的 session/load。其他 Kiro 客户端
+// 的改动由同一 World 中另一个 Fake 实例经 ACP 完成（subscribeTestOtherClient）。共用的辅助在 subscribe_push_test.go。
 
 import (
 	"context"
@@ -117,10 +117,10 @@ func subscribeTestPollOnce(t *testing.T, h *harness, wantList bool) {
 	})
 }
 
-// subscribeTestIsDirectory 匹配轮询推送的目录事件：带 session_hint 的 session.updated 与 session.deleted。
+// subscribeTestIsDirectory 匹配轮询推送的目录事件：带 session_hint 的 session.info（设计决定 D13）与 session.deleted。
 func subscribeTestIsDirectory(e pluginbridge.PluginEvent) bool {
 	_, hinted := e.Payload[payloadSessionHint]
-	return e.Type == eventSessionDeleted || (e.Type == eventSessionUpdated && hinted)
+	return e.Type == eventSessionDeleted || (e.Type == eventSessionInfo && hinted)
 }
 
 // subscribeTestDirectory 返回 events 中的目录事件。
@@ -174,8 +174,9 @@ func subscribeTestPluginLoads(h *harness, other *subscribeTestOtherClient) int {
 }
 
 // 覆盖：需求 13.6、13.7、9.5（ManualClock 驱动的轮询：其他客户端修改标题、继续对话（只有 updatedAt 变化）或删除会话后，下一轮
-// 轮询——变化后 30 秒内——推送带 session_hint 的 session.updated，或 session_hint 取变化前完整记录、change 为 deleted 的
-// session.deleted；记录基线与没有变化时不推送，同一变化不重复推送；全程没有插件的 session/load）
+// 轮询——变化后 30 秒内——推送带 session_hint 的 session.info（设计决定 D13：只刷新 Hub 的会话目录，不在 Panel 的对话中显示），
+// 或 session_hint 取变化前完整记录、change 为 deleted 的 session.deleted；记录基线与没有变化时不推送，同一变化不重复推送；
+// 全程没有插件的 session/load）
 func TestSubscribePollDetectsChanges(t *testing.T) {
 	const sess = "sess_subscribe-poll"
 	cases := []struct {
@@ -197,7 +198,7 @@ func TestSubscribePollDetectsChanges(t *testing.T) {
 				}
 				return after
 			},
-			wantType: eventSessionUpdated, wantStatus: statusIdle, summary: subscribeSummaryTitleChanged,
+			wantType: eventSessionInfo, wantStatus: statusIdle, summary: subscribeSummaryTitleChanged,
 		},
 		{
 			name: "updatedAt 变化",
@@ -209,7 +210,7 @@ func TestSubscribePollDetectsChanges(t *testing.T) {
 				}
 				return after
 			},
-			wantType: eventSessionUpdated, wantStatus: statusIdle, summary: subscribeSummaryUpdated,
+			wantType: eventSessionInfo, wantStatus: statusIdle, summary: subscribeSummaryUpdated,
 		},
 		{
 			name: "会话消失",
@@ -266,7 +267,7 @@ func TestSubscribePollDetectsChanges(t *testing.T) {
 }
 
 // 覆盖：需求 13.6（status 变化：插件进程的 session/list 显示 idle 之后 Kiro CLI 重启，新进程显示存储中的 failed，标题与
-// updatedAt 都不变；下一轮轮询推送 session.updated）
+// updatedAt 都不变；下一轮轮询推送 session.info，设计决定 D13）
 func TestSubscribePollStatusChange(t *testing.T) {
 	const sess = "sess_subscribe-status"
 	sc := harnessSessionScenario(sess)
@@ -285,9 +286,9 @@ func TestSubscribePollStatusChange(t *testing.T) {
 	h.crash()
 	changedAt := h.manual.Now()
 	subscribeTestPollOnce(t, h, true)
-	ev := sub.waitFor("status 变化的 session.updated", subscribeTestIsDirectory)
-	if ev.Type != eventSessionUpdated || ev.Status != statusIdle || ev.Summary != subscribeSummaryUpdated {
-		t.Errorf("status 变化应推送 idle 的 session.updated，实际为 %s、%s、%q", ev.Type, ev.Status, ev.Summary)
+	ev := sub.waitFor("status 变化的 session.info", subscribeTestIsDirectory)
+	if ev.Type != eventSessionInfo || ev.Status != statusIdle || ev.Summary != subscribeSummaryUpdated {
+		t.Errorf("status 变化应推送 idle 的 session.info，实际为 %s、%s、%q", ev.Type, ev.Status, ev.Summary)
 	}
 	subscribeTestCheckHint(t, ev, sess, before, "")
 	if w, _ := subscribeTestWatch(h, sess); w.last.Status != "failed" || w.last.Title != before.Title {
@@ -377,7 +378,7 @@ func TestSubscribePollStopsWithoutSubscriptions(t *testing.T) {
 }
 
 // 覆盖：需求 13.6、13.10（插件发起的 Active_Turn 期间不为该会话读取与比较，事件由实时更新推送；Turn 的终态事件带 session_hint，
-// 之后的轮询不再为这个 Turn 带来的 updatedAt 变化重复推送 session.updated，其他客户端之后的改动照常推送）
+// 之后的轮询不再为这个 Turn 带来的 updatedAt 变化重复推送 session.info，其他客户端之后的改动照常推送）
 func TestSubscribePollSkipsPluginTurn(t *testing.T) {
 	const sess = "sess_subscribe-turn"
 	sc := harnessSessionScenario(sess)
@@ -409,7 +410,7 @@ func TestSubscribePollSkipsPluginTurn(t *testing.T) {
 	other := subscribeTestOther(t, h)
 	other.rename(sess, "Turn 之后改的标题")
 	subscribeTestPollOnce(t, h, true)
-	ev := sub.waitFor("标题变化的 session.updated", subscribeTestIsDirectory)
+	ev := sub.waitFor("标题变化的 session.info", subscribeTestIsDirectory)
 	after, _ := h.world.Session(sess)
 	subscribeTestCheckHint(t, ev, sess, after, "")
 }

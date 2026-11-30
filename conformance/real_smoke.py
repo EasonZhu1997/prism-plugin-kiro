@@ -1233,7 +1233,11 @@ def session_event_since(step: Ops, since: int, sid: str, accept: Callable[[dict]
 
 
 def switch_and_verify(step: Step, action: str, option: dict, field: str) -> bool:
-    """执行一次切换动作并核对：ok、details_confirmed、详情的当前值、readDetail、会话随后关闭与 session.updated。"""
+    """执行一次切换动作并核对：ok、details_confirmed、详情的当前值、readDetail、会话随后关闭与刷新详情的 session.info。
+
+    切换之后的刷新只更新 Hub 缓存的详情，类型为 session.info（设计决定 D13：Hub 0.1.24 不把 session.info 作为对话事件
+    转给 Panel，session.updated 的 summary 会显示为一条消息）。
+    """
     ctx = step.ctx
     plugin = step.plugin
     target = opt_target(option)
@@ -1249,12 +1253,12 @@ def switch_and_verify(step: Step, action: str, option: dict, field: str) -> bool
     detail = read_detail(step)
     ok = step.check(opt_key(detail.get(field)) == want, "readDetail 的 %s 随之变为 %s" % (field, want)) and ok
 
-    def updated(event: dict) -> bool:
+    def refreshed(event: dict) -> bool:
         snapshot = as_dict(ev_payload(event).get("detail_snapshot"))
-        return event.get("type") == "session.updated" and opt_key(snapshot.get(field)) == want
+        return event.get("type") == "session.info" and opt_key(snapshot.get(field)) == want
 
-    if ctx.subscribed and session_event_since(step, ev_mark, ctx.sid, updated, 5.0) is None:
-        step.warn("%s 后订阅没有收到 detail_snapshot.%s 为新值的 session.updated" % (action, field))
+    if ctx.subscribed and session_event_since(step, ev_mark, ctx.sid, refreshed, 5.0) is None:
+        step.warn("%s 后订阅没有收到 detail_snapshot.%s 为新值的 session.info" % (action, field))
     return ok
 
 
@@ -1812,7 +1816,7 @@ def sc_permission(step: Step) -> None:
     step.require(opt_key(after.get("current_permission")) == "off", "测试会话保持 Supervised，供工具审批场景使用")
 
 
-@scenario("rename", "重命名：空名称被拒，rename 后推送带新标题的 session.updated，会话列表显示新标题，且不加载会话",
+@scenario("rename", "重命名：空名称被拒，rename 后推送带新标题的 session.info，会话列表显示新标题，且不加载会话",
           deps=("draft",), timeout=60)
 def sc_rename(step: Step) -> None:
     ctx = step.ctx
@@ -1825,12 +1829,13 @@ def sc_rename(step: Step) -> None:
     result = as_dict(step.rpc_ok("controlSession", {"session": ctx.session, "action": "rename", "name": title}))
     step.check(result.get("ok") is True, "rename 返回 ok")
     if ctx.subscribed:
+        # 重命名只刷新 Hub 的会话目录与缓存详情，类型为 session.info（设计决定 D13）。
         event = session_event_since(
             step, ev_mark, ctx.sid,
-            lambda e: e.get("type") == "session.updated" and as_dict(ev_payload(e).get("session_hint")).get("title") == title,
+            lambda e: e.get("type") == "session.info" and as_dict(ev_payload(e).get("session_hint")).get("title") == title,
             10.0,
         )
-        step.check(event is not None, "订阅收到 session_hint 带新标题的 session.updated")
+        step.check(event is not None, "订阅收到 session_hint 带新标题的 session.info")
     hint = find_hint(step, ctx.sid, lambda h: h.get("title") == title, timeout=15)
     step.check(hint is not None, "listSessions 显示新标题")
     expect_not_loaded(step, ctx.sid, mark, "rename ")

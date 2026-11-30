@@ -180,11 +180,11 @@ var (
 // New 按 cfg 构造 Adapter，并设置 cfg.Sessions 的钩子（替换之前的设置）。Client、Sessions 或 Prober 为 nil 时 panic。
 //
 // 五个钩子接到的处理函数（同一钩子有多个处理函数时按下列顺序依次调用）：
-//   - Update → handleLiveUpdate（events.go，进度事件与 session.updated）、historyLiveUpdate（history.go，实时历史流）
+//   - Update → handleLiveUpdate（events.go，进度事件与目录变化事件）、historyLiveUpdate（history.go，实时历史流）
 //   - TurnEnded → handleTurnEnded（events.go，终态事件推送给订阅）、historyTurnEnded（history.go，实时历史流的收尾）
 //   - ApprovalRequested → handleApprovalRequested（approval.go，approval.required）
 //   - ApprovalSettled → handleApprovalSettled（approval.go，approval.resolve）
-//   - CatalogChanged → handleCatalogChanged（events.go，加载后目录变化的 session.updated）
+//   - CatalogChanged → handleCatalogChanged（events.go，加载后目录变化的 session.info，设计决定 D13）
 func New(cfg Config) *Adapter {
 	if cfg.Client == nil {
 		panic("adapter.New：Client 不能为 nil")

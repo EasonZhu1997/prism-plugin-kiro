@@ -147,9 +147,9 @@ func (s *sessionsState) forget(sessionID string) {
 
 // ListSessions 实现 adapter.listSessions（需求 8.1–8.6、8.10）：经 refreshSessionList 读完 session/list 的全部分页，按
 // 列表的顺序把 source 为 local 的会话（Kiro IDE 与 Kiro CLI 创建的都在其中）映射为 NativeSessionHint（sessionsHint）；
-// 插件在会话上有 Active_Turn（a.sm.ActiveTurn）时 Active 为 true。Metadata 另按 sessionsHintStatus 带上运行状态 status
-// （插件的待处理审批取自 a.sm.PendingApprovals），Hub 的会话目录只读这个键。session/list 出错时返回中文原因，不返回
-// 部分结果。
+// 插件在会话上有 Active_Turn（a.sm.ActiveTurn）时 Active 为 true。Metadata 由 sessionsHintMetadata 生成，另按
+// sessionsHintStatus 带上运行状态 status（插件的 Active_Turn 与待处理审批经 sessionsPluginState 取自 SessionManager），
+// Hub 的会话目录只读这个键。session/list 出错时返回中文原因，不返回部分结果。
 func (a *Adapter) ListSessions(ctx context.Context) ([]pluginbridge.NativeSessionHint, error) {
 	list, err := a.refreshSessionList(ctx)
 	if err != nil {
@@ -160,13 +160,8 @@ func (a *Adapter) ListSessions(ctx context.Context) ([]pluginbridge.NativeSessio
 		if !sessionsIsLocal(rec) {
 			continue // 来源为 remote 的会话不在范围内（需求 8.2）
 		}
-		_, pluginTurn := a.sm.ActiveTurn(rec.SessionID)
-		pluginApproval := len(a.sm.PendingApprovals(rec.SessionID)) > 0
-		hint := sessionsHint(rec, pluginTurn)
-		if status := sessionsHintStatus(rec.Status, pluginTurn, pluginApproval); status != "" {
-			hint.Metadata[sessionsMetaStatus] = status
-		}
-		hints = append(hints, hint)
+		pluginTurn, pluginApproval := a.sessionsPluginState(rec.SessionID, "")
+		hints = append(hints, sessionsHint(rec, pluginTurn, pluginApproval))
 	}
 	return hints, nil
 }
@@ -228,15 +223,10 @@ func (a *Adapter) listedLocalSession(ctx context.Context, id string) (kiro.Sessi
 }
 
 // sessionsHint 把 session/list 的一项映射为 NativeSessionHint（需求 8.2–8.4，设计 D5）：PluginID 为 kiro，
-// NativeSessionID 与 NativeThreadID 为 sessionId，Cwd、Title 原样取自会话，LastActivityAt 为 updatedAt；Metadata 含
-// source（sessionsSource）与 agent_mode（会话没有 agentMode 时省略），运行状态 status 由 ListSessions 按
-// sessionsHintStatus 加入。pluginTurn 表示插件在该会话上有 Active_Turn；Active 为 true 当且仅当 pluginTurn 为 true，
-// 或 status 为 in_progress、waiting_on_user。
-func sessionsHint(rec kiro.SessionSummary, pluginTurn bool) pluginbridge.NativeSessionHint {
-	meta := map[string]string{sessionsMetaSource: sessionsSource(rec)}
-	if rec.AgentMode != "" {
-		meta[sessionsMetaAgentMode] = rec.AgentMode
-	}
+// NativeSessionID 与 NativeThreadID 为 sessionId，Cwd、Title 原样取自会话，LastActivityAt 为 updatedAt，Metadata 为
+// sessionsHintMetadata 的结果。pluginTurn 与 pluginApproval 表示插件在该会话上有 Active_Turn、有待处理的审批；Active 为
+// true 当且仅当 pluginTurn 为 true，或 status 为 in_progress、waiting_on_user（不受待处理审批影响）。
+func sessionsHint(rec kiro.SessionSummary, pluginTurn, pluginApproval bool) pluginbridge.NativeSessionHint {
 	return pluginbridge.NativeSessionHint{
 		PluginID:        PluginID,
 		NativeSessionID: rec.SessionID,
@@ -245,7 +235,7 @@ func sessionsHint(rec kiro.SessionSummary, pluginTurn bool) pluginbridge.NativeS
 		Title:           rec.Title,
 		Active:          pluginTurn || sessionsStatusActive(rec.Status),
 		LastActivityAt:  rec.UpdatedAt,
-		Metadata:        meta,
+		Metadata:        sessionsHintMetadata(rec, pluginTurn, pluginApproval),
 	}
 }
 
@@ -255,19 +245,54 @@ func sessionsStatusActive(status string) bool {
 	return status == sessionsStatusInProgress || status == sessionsStatusWaitingOnUser
 }
 
-// sessionsHintStatus 返回 NativeSessionHint.Metadata 中 status 的取值（sessionsMetaStatus）。status 是 session/list 报告
-// 的状态（按原值比较），pluginTurn 与 pluginApproval 表示插件在该会话上有 Active_Turn、有待处理的审批：
-//   - 有待处理的审批，或 status 为 waiting_on_user：waiting_approval；
-//   - 否则有 Active_Turn，或 status 为 in_progress：running；
+// sessionsHintStatus 返回会话提示 Metadata 中 status 的取值（sessionsMetaStatus；需求 8.4、16.3；设计决定 D13）。status 是
+// session/list 报告的状态（按原值比较），pluginTurn 与 pluginApproval 表示插件在该会话上有 Active_Turn、有待处理的审批：
+//   - 有待处理的审批：waiting_approval；
+//   - 否则有 Active_Turn，或 status 为 in_progress、waiting_on_user：running；
 //   - 其余情况返回空串，调用方不设该键，Hub 显示为空闲。
+//
+// Kiro 的 waiting_on_user 可能来自其他 Kiro 客户端（例如 Kiro IDE 中等待用户确认的会话），Prism 无法处理那边的等待，因此
+// 只显示为运行中；只有插件自己的待处理审批才显示为待审批。Hub 0.1.24 的会话目录只认 Metadata 的 status（其次
+// task_status）：waiting_approval 显示为待审批，running 与 waiting 为运行中，其余为空闲（internal/bridge/
+// conversation_index.go 的 conversationStatusFromHint 与 normalizeConversationIndexStatus）。
 func sessionsHintStatus(status string, pluginTurn, pluginApproval bool) string {
 	switch {
-	case pluginApproval || status == sessionsStatusWaitingOnUser:
+	case pluginApproval:
 		return statusWaitingApproval
-	case pluginTurn || status == sessionsStatusInProgress:
+	case pluginTurn || sessionsStatusActive(status):
 		return statusRunning
 	}
 	return ""
+}
+
+// sessionsHintMetadata 生成会话提示的 Metadata（需求 8.3、8.4；设计决定 D13）：source（sessionsSource）、agent_mode（会话
+// 没有 agentMode 时省略）与运行状态 status（sessionsHintStatus，为空时省略）。listSessions 的 NativeSessionHint.Metadata 与
+// 事件 payload 中 session_hint.metadata 都由它生成：Hub 0.1.24 收到带 session_hint 的事件时以提示整条替换会话目录中的条目，
+// Metadata 也取自提示（internal/bridge/reverse_sync.go 的 indexHintFromPluginEvent），两者不一致时会话列表的状态会来回跳。
+// 每次返回新的 map。
+// 调用方：sessionsHint、hintMetadata（本文件），events.go 的 sessionHint（19.1）。
+func sessionsHintMetadata(rec kiro.SessionSummary, pluginTurn, pluginApproval bool) map[string]string {
+	meta := map[string]string{sessionsMetaSource: sessionsSource(rec)}
+	if rec.AgentMode != "" {
+		meta[sessionsMetaAgentMode] = rec.AgentMode
+	}
+	if status := sessionsHintStatus(rec.Status, pluginTurn, pluginApproval); status != "" {
+		meta[sessionsMetaStatus] = status
+	}
+	return meta
+}
+
+// sessionsPluginState 报告插件在会话上是否有 Active_Turn、是否有待处理的审批（取自 SessionManager，只读内存）。endedRunID
+// 非空时不计入该 Turn 的审批：Turn 结束时（TurnEnded）它已不是 Active_Turn，但仍待处理的审批要在 TurnEnded 之后才以
+// cancelled 收敛（需求 16.9）。
+func (a *Adapter) sessionsPluginState(sessionID, endedRunID string) (pluginTurn, pluginApproval bool) {
+	_, pluginTurn = a.sm.ActiveTurn(sessionID)
+	for _, ap := range a.sm.PendingApprovals(sessionID) {
+		if endedRunID == "" || ap.RunID != endedRunID {
+			return pluginTurn, true
+		}
+	}
+	return pluginTurn, false
 }
 
 // sessionsSource 返回会话的来源。缺少 _meta.kiro.source 的条目按 local 处理：不带 sessionSource 的 session/list 只返回
@@ -351,4 +376,13 @@ func nativeSessionOf(rec kiro.SessionSummary) pluginbridge.NativeSession {
 		NativeThreadID:  rec.SessionID,
 		Cwd:             rec.Cwd,
 	}
+}
+
+// hintMetadata 返回会话记录 rec 在 session_hint 中的 metadata（设计决定 D13）：与 ListSessions 相同，由
+// sessionsHintMetadata 生成，插件在该会话上的 Active_Turn 与待处理审批经 sessionsPluginState 取自 SessionManager
+// （endedRunID 的含义同它：终态事件传入刚结束的 Turn 的 Run_ID）。只读内存，不发 ACP 请求，可以在钩子中调用。
+// 调用方：events.go 的 sessionHintNow 与终态事件的 session_hint（19.1）。
+func (a *Adapter) hintMetadata(rec kiro.SessionSummary, endedRunID string) map[string]string {
+	pluginTurn, pluginApproval := a.sessionsPluginState(rec.SessionID, endedRunID)
+	return sessionsHintMetadata(rec, pluginTurn, pluginApproval)
 }

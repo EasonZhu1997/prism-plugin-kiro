@@ -501,8 +501,9 @@ func TestSendSessionHeldElsewhere(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 9.4、需求 13.11（被拒的 prompt 之后向该会话的订阅推送一条带最新 detail_snapshot 的 session.updated，把加载
-// 之后可能显示为运行中的详情纠正为 idle；设计 Hub 0.1.24 Integration Constraints：Hub 有缓存详情时只靠事件刷新）
+// 覆盖：需求 9.4、需求 13.11（被拒的 prompt 之后向该会话的订阅推送一条带最新 detail_snapshot 的 session.info，把加载
+// 之后可能显示为运行中的详情纠正为 idle；设计 Hub 0.1.24 Integration Constraints：Hub 有缓存详情时只靠事件刷新；设计决定
+// D13：这条刷新不带新对话内容，用 session.info，Hub 不把它显示为 Panel 对话中的消息）
 func TestSendRefusedPromptRefreshesDetail(t *testing.T) {
 	h := harnessNew(t, sendTestScenario())
 	ctx, cancel := context.WithCancel(h.ctx)
@@ -520,9 +521,9 @@ func TestSendRefusedPromptRefreshesDetail(t *testing.T) {
 		t.Fatalf("会话被其他客户端占用时应返回 session_in_use，实际为 %v", err)
 	}
 	isRefresh := func(e pluginbridge.PluginEvent) bool {
-		return e.Type == eventSessionUpdated && e.Summary == sendSummaryRefused
+		return e.Type == eventSessionInfo && e.Summary == sendSummaryRefused
 	}
-	ev := sub.waitFor("刷新详情的 session.updated", isRefresh)
+	ev := sub.waitFor("刷新详情的 session.info", isRefresh)
 	snap, _ := ev.Payload[payloadDetailSnapshot].(map[string]any)
 	if snap == nil || snap["status"] != statusIdle || ev.Status != statusIdle {
 		t.Fatalf("刷新事件应带 status 为 idle 的 detail_snapshot，实际事件 status %q、详情 %v", ev.Status, snap)

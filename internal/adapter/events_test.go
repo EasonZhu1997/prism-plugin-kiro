@@ -112,7 +112,9 @@ func TestEventsSessionEvent(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 13.6、13.7、19.5、19.6（session_hint 的 title、cwd 与 last_activity_at，删除时 change 为 deleted）
+// 覆盖：需求 13.6、13.7、19.5、19.6（session_hint 的 title、cwd 与 last_activity_at，删除时 change 为 deleted）、需求 8.3、
+// 8.4（session_hint 带 metadata，与 listSessions 的 NativeSessionHint.Metadata 由同一个函数生成：agent_mode、source 与按
+// 会话记录得出的 status；设计决定 D13）
 func TestEventsSessionHint(t *testing.T) {
 	at := time.Date(2026, 11, 30, 8, 30, 0, 123456789, time.FixedZone("CST", 8*3600))
 	rec := kiro.SessionSummary{SessionID: "sess_h", Cwd: "/workspace/h", Title: "标题", UpdatedAt: at}
@@ -123,9 +125,17 @@ func TestEventsSessionHint(t *testing.T) {
 		"title":             "标题",
 		"cwd":               "/workspace/h",
 		"last_activity_at":  at.UTC().Format(time.RFC3339Nano),
+		hintKeyMetadata:     map[string]string{"source": "local"},
 	}
 	if got := sessionHint(rec, ""); !reflect.DeepEqual(got, want) {
 		t.Errorf("sessionHint = %v，应为 %v", got, want)
+	}
+	full := rec
+	full.AgentMode, full.Source, full.Status = "quick-spec", "local", "waiting_on_user"
+	wantMeta := map[string]string{"agent_mode": "quick-spec", "source": "local", "status": statusRunning}
+	if got := sessionHint(full, "")[hintKeyMetadata]; !reflect.DeepEqual(got, wantMeta) ||
+		!reflect.DeepEqual(got, sessionsHint(full, false, false).Metadata) {
+		t.Errorf("session_hint.metadata = %v，应为 %v，且与 listSessions 的 Metadata 相同", got, wantMeta)
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, want["last_activity_at"].(string))
 	if err != nil || !parsed.Equal(at) {
@@ -325,8 +335,9 @@ func eventsTestTool(kind string, tc kiro.ToolCallState) (kiro.SessionUpdate, *ki
 }
 
 // 覆盖：需求 13.1、13.2、13.3、13.4、14.2（回复片段为 running 且 summary 为回复摘要；工具调用含标题、种类、toolCallId 与
-// 步骤状态；思考片段与 session_info_update 不产生进度事件；目录变化为 session.updated；Turn 的第一条受理信号为
-// run.started）
+// 步骤状态；思考片段与 session_info_update 不产生进度事件；Turn 的第一条受理信号为 run.started）；设计决定 D13（Turn
+// 进度为带 text 的 session.updated；目录变化在 Turn 进行中为带 run_id 与当前回复 text 的 session.updated，没有已受理的插件
+// Turn 时为 idle 的 session.info）
 func TestEventsProgressMapping(t *testing.T) {
 	h := harnessNew(t, nil, harnessNotStarted())
 	const sid, run = "sess_prog", "run-prog-1"
@@ -423,14 +434,21 @@ func TestEventsProgressMapping(t *testing.T) {
 	}
 
 	evs := h.a.eventsForUpdate(kiro.LiveUpdate{SessionID: sid, Update: kiro.SessionUpdate{SessionUpdate: kiro.UpdateConfigOption}, RunID: run, Reply: "你好", CatalogChanged: true})
-	if len(evs) != 1 || evs[0].Type != eventSessionUpdated || evs[0].Status != statusRunning || evs[0].Payload[payloadRunID] != run || evs[0].Summary != eventsSummaryCatalog {
-		t.Errorf("Turn 进行中改变目录的 config_option_update 应产生带 run_id 的 running session.updated：%+v", evs)
+	if len(evs) != 1 || evs[0].Type != eventSessionUpdated || evs[0].Status != statusRunning || evs[0].Payload[payloadRunID] != run ||
+		evs[0].Payload[payloadText] != "你好" || evs[0].Summary != eventsSummaryCatalog {
+		t.Errorf("Turn 进行中改变目录的 config_option_update 应产生带 run_id 与当前回复 text 的 running session.updated：%+v", evs)
 	}
 	evs = h.a.eventsForUpdate(kiro.LiveUpdate{SessionID: sid, Update: kiro.SessionUpdate{SessionUpdate: kiro.UpdateCurrentMode, CurrentModeID: "spec"}, CatalogChanged: true})
-	if len(evs) != 1 || evs[0].Type != eventSessionUpdated || evs[0].Status != statusIdle || evs[0].Payload[payloadRunID] != nil {
-		t.Errorf("没有插件 Turn 时改变目录的 current_mode_update 应产生 idle 的 session.updated：%+v", evs)
+	if len(evs) != 1 || evs[0].Type != eventSessionInfo || evs[0].Status != statusIdle || evs[0].Summary != eventsSummaryCatalog ||
+		evs[0].Payload[payloadRunID] != nil || evs[0].Payload[payloadText] != nil {
+		t.Errorf("没有插件 Turn 时改变目录的 current_mode_update 应产生 idle、不带 run_id 与 text 的 session.info：%+v", evs)
 	}
 	eventsTestCheckBase(t, evs[0], sid)
+	// 受理之前（run.started 之前）就改变目录的更新同样只是刷新：Turn 还没有被受理，不归入这次运行。
+	evs = h.a.eventsForUpdate(kiro.LiveUpdate{SessionID: sid, Update: kiro.SessionUpdate{SessionUpdate: kiro.UpdateConfigOption}, RunID: "run-prog-unacked", CatalogChanged: true})
+	if len(evs) != 1 || evs[0].Type != eventSessionInfo || evs[0].Status != statusIdle || evs[0].Payload[payloadRunID] != nil {
+		t.Errorf("尚未受理的 Turn 期间改变目录的更新应产生 idle 的 session.info：%+v", evs)
+	}
 	if evs := h.a.eventsForUpdate(kiro.LiveUpdate{SessionID: sid, Update: eventsTestChunk(kiro.UpdateAgentMessageChunk, "x")}); len(evs) != 0 {
 		t.Errorf("不属于插件 Turn 的更新不应产生进度事件：%+v", evs)
 	}

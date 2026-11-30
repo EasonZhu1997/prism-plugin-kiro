@@ -25,6 +25,16 @@ type run struct {
 
 func (r *run) ack() { r.ackOnce.Do(func() { close(r.ackCh) }) }
 
+// acked 报告 Turn 是否已被 Kiro 受理。
+func (r *run) acked() bool {
+	select {
+	case <-r.ackCh:
+		return true
+	default:
+		return false
+	}
+}
+
 // approval 是待处理的 Approval_Request。
 type approval struct {
 	id, sid, runID     string
@@ -347,11 +357,7 @@ func (a *adapter) onNotify(method string, params json.RawMessage) {
 		payload := a.basePayloadLocked(s)
 		payload["session_hint"] = a.sessionHintLocked(s)
 		payload["detail_snapshot"] = a.detailLocked(s)
-		status := "idle"
-		if r != nil {
-			status = "running"
-		}
-		events = append(events, pluginbridge.PluginEvent{Type: "session.updated", Status: status, Payload: payload})
+		events = append(events, a.refreshEventLocked(s, "Kiro 会话的模式、模型或权限设置已更新", payload))
 	case "agent_message_chunk":
 		if r != nil {
 			r.ack()

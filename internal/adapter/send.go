@@ -45,7 +45,7 @@ const (
 	sendMsgBusy = "该会话正在执行任务，Kiro 不支持在任务进行中追加消息，请等待当前任务结束或先中断任务后再发送"
 	// sendMsgBusyImages 是忙会话公布了 _session/steer、但消息带图片时 session_busy 的消息：steer 只能携带文本。
 	sendMsgBusyImages = "该会话正在执行任务，任务进行中只能追加文字消息，带图片的消息请等待当前任务结束或先中断任务后再发送"
-	// sendSummaryRefused 是 prompt 没有被受理之后、刷新会话详情的 session.updated 的 summary。
+	// sendSummaryRefused 是 prompt 没有被受理之后、刷新会话详情的 session.info 的 summary（见 sendPublishRefresh）。
 	sendSummaryRefused = "Kiro 没有受理这条消息，会话状态已刷新"
 )
 
@@ -158,8 +158,9 @@ func (a *Adapter) VerifyVisibility(ctx context.Context, session pluginbridge.Nat
 //     例如 errors.As(err, new(*kiro.SessionBusyError))、errors.As(err, new(*kiro.SessionHeldElsewhereError))。受理之前
 //     被拒的 prompt 返回时收尾已经完成：计数已释放，计数归零的会话已经关闭（需求 9.4）。
 //
-// 除忙会话与插件正在关闭外，prompt 没有被受理时都向该会话的订阅推送一条带最新 detail_snapshot 的 session.updated：
-// 加载返回后的目录事件可能是在 Turn 登记之后构造的（详情显示为运行中），这条事件把 Hub 缓存的详情纠正为当前状态。
+// 除忙会话与插件正在关闭外，prompt 没有被受理时都向该会话的订阅推送一条带最新 detail_snapshot 的 session.info
+// （sendPublishRefresh）：加载返回后的目录事件可能是在 Turn 登记之后构造的（详情显示为运行中），这条事件把 Hub 缓存的
+// 详情纠正为当前状态。
 // 调用方：Send（本文件）、draft.go 的 startDraftWithMessage 与 startSessionWithMessage（24.1）。
 func (a *Adapter) promptAndAwaitAck(ctx context.Context, sessionID, cwd string, prompt []kiro.ContentBlock) (pluginbridge.SendReceipt, *kiro.Turn, error) {
 	turn, err := a.sm.Prompt(ctx, kiro.PromptParams{SessionID: sessionID, Cwd: cwd, Prompt: prompt})
@@ -241,15 +242,19 @@ func (a *Adapter) sendSteer(ctx context.Context, sessionID string, msg pluginbri
 	}, nil
 }
 
-// sendPublishRefresh 向会话的订阅推送一条带最新 detail_snapshot 的 session.updated（见 promptAndAwaitAck），status 与
-// 详情一致（通常为 idle）。只读内存，不发 ACP 请求。
+// sendPublishRefresh 向会话的订阅推送一条带最新 detail_snapshot 的 session.info（见 promptAndAwaitAck），status 与详情
+// 一致（通常为 idle）。只读内存，不发 ACP 请求。
+//
+// 事件只用来刷新 Hub 缓存的详情，类型因此是 session.info（设计决定 D13）：Hub 0.1.24 照常应用它的 detail_snapshot，但不把
+// 它作为对话事件转给 Panel（internal/bridge/reverse_sync.go 的 shouldSuppressConversationEvent）；用 session.updated 时，
+// summary 会作为一条助手消息显示在 Panel 的对话中。被拒的错误已由 send 返回给 Hub。
 func (a *Adapter) sendPublishRefresh(sessionID string) {
 	snap := a.detailSnapshot(sessionID)
 	status, _ := snap["status"].(string)
 	if status == "" {
 		status = statusIdle
 	}
-	a.publishSessionEvent(sessionID, a.sessionEvent(sessionID, eventSessionUpdated, status, sendSummaryRefused,
+	a.publishSessionEvent(sessionID, a.sessionEvent(sessionID, eventSessionInfo, status, sendSummaryRefused,
 		map[string]any{payloadDetailSnapshot: snap}))
 }
 

@@ -1,9 +1,9 @@
 package adapter
 
 // 本文件以进程内的 Fake ACP 代理测试 control.go 的 rename 与 delete（任务 26.2）：重命名去除首尾空白后调用一次已公布的重命名
-// 方法，只改会话记录的标题并推送带新标题与原工作目录的 session.updated，空名称不调用 Kiro CLI；删除调用已公布的删除方法，
-// 推送 session_hint.change 为 deleted 的 session.deleted 并从缓存中移除会话记录，有 Active_Turn 时返回 session_busy 且不删除；
-// 两者都不加载会话。测试辅助以 controlTest 开头，定义在 control_switch_test.go。
+// 方法，只改会话记录的标题并推送带新标题与原工作目录的 session.info（设计决定 D13），空名称不调用 Kiro CLI；删除调用已公布
+// 的删除方法，推送 session_hint.change 为 deleted 的 session.deleted 并从缓存中移除会话记录，有 Active_Turn 时返回
+// session_busy 且不删除；两者都不加载会话。测试辅助以 controlTest 开头，定义在 control_switch_test.go。
 
 import (
 	"errors"
@@ -37,8 +37,8 @@ func controlTestNoLoad(t *testing.T, h *harness, what string) {
 }
 
 // 覆盖：需求 19.1（Name 去除首尾空白后调用一次 _kiro/session/rename，标题为去除首尾空白后的名称）、需求 19.5（返回 OK，订阅
-// 在 5 秒内收到 session_hint.title 为新标题、cwd 为原工作目录的 session.updated）；会话记录只改标题、cwd 保持不变，返回与
-// 推送的详情都是新标题，全程不加载会话
+// 在 5 秒内收到 session_hint.title 为新标题、cwd 为原工作目录的事件；没有插件 Turn 时为 idle、不带 run_id 的 session.info，
+// 设计决定 D13）；会话记录只改标题、cwd 保持不变，返回与推送的详情都是新标题，全程不加载会话
 func TestControlSessionRename(t *testing.T) {
 	const id = controlTestSession
 	const title = "整理后的会话标题"
@@ -69,17 +69,20 @@ func TestControlSessionRename(t *testing.T) {
 		t.Errorf("会话记录应只改标题、保留工作目录，实际 ok=%v rec=%+v", ok, rec)
 	}
 
-	ev := sub.waitFor("新标题的 session.updated", func(e pluginbridge.PluginEvent) bool {
-		return e.Type == eventSessionUpdated && controlTestHint(e)["title"] == title
+	ev := sub.waitFor("新标题的 session.info", func(e pluginbridge.PluginEvent) bool {
+		return e.Type == eventSessionInfo && controlTestHint(e)["title"] == title
 	})
 	if elapsed := time.Since(start); elapsed > controlTestEventWait {
-		t.Errorf("订阅在 %v 之后才收到 session.updated，应在 %v 之内", elapsed, controlTestEventWait)
+		t.Errorf("订阅在 %v 之后才收到 session.info，应在 %v 之内", elapsed, controlTestEventWait)
+	}
+	if ev.Status != statusIdle || ev.Summary != controlSummaryRenamed || ev.Payload[payloadRunID] != nil {
+		t.Errorf("重命名的 session.info 应为 idle、说明为 %q、不带 run_id，实际为 %s、%q、%v", controlSummaryRenamed, ev.Status, ev.Summary, ev.Payload[payloadRunID])
 	}
 	if hint := controlTestHint(ev); hint["cwd"] != cwd || hint["native_session_id"] != id || hint["change"] != nil {
 		t.Errorf("session_hint 应带会话 ID 与原工作目录、不带 change，实际为 %v", hint)
 	}
 	if snap, _ := ev.Payload[payloadDetailSnapshot].(map[string]any); snap["title"] != title {
-		t.Errorf("session.updated 的 detail_snapshot 应为新标题，实际为 %v", snap["title"])
+		t.Errorf("session.info 的 detail_snapshot 应为新标题，实际为 %v", snap["title"])
 	}
 	if snap := controlTestDetail(t, h, id); snap["title"] != title || snap["cwd"] != cwd {
 		t.Errorf("rename 之后 readDetail 的 title、cwd = %v、%v，应为 %s、%s", snap["title"], snap["cwd"], title, cwd)

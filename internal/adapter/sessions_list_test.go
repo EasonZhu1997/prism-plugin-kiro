@@ -109,8 +109,8 @@ func sessionsTestExpectStatus(t *testing.T, what string, hint pluginbridge.Nativ
 // 覆盖：需求 8.1、8.2、8.3、8.4、8.5、8.10（不带 cwd 调用 session/list 并沿 nextCursor 读完 3 页；只列出 source 为 local
 // 的会话、排除 remote 会话；NativeSessionID 与 NativeThreadID 为 sessionId，Cwd、Title、LastActivityAt 取自会话，
 // Metadata 含 agent_mode 与 source；没有插件 Turn 时 Active 只在 status 为 in_progress、waiting_on_user 时为 true，
-// 这两种会话的 Metadata 另带 Hub 读取的运行状态 running 与 waiting_approval，其他 status 不带；session/list 不区分
-// 创建会话的客户端，Kiro IDE 与 Kiro CLI 创建的会话同样列出；全程只调用 session/list）
+// 这两种会话的 Metadata 另带 Hub 读取的运行状态 running（设计决定 D13：waiting_on_user 不显示为待审批），其他 status
+// 不带；session/list 不区分创建会话的客户端，Kiro IDE 与 Kiro CLI 创建的会话同样列出；全程只调用 session/list）
 func TestSessionsListConformance(t *testing.T) {
 	sc := harnessConformanceScenario(t)
 	h := harnessNew(t, sc)
@@ -167,10 +167,9 @@ func TestSessionsListConformance(t *testing.T) {
 		}
 		wantMeta := map[string]string{"agent_mode": spec.Mode, "source": "local"}
 		switch spec.Status {
-		case "in_progress":
+		case "in_progress", "waiting_on_user":
+			// waiting_on_user 可能来自其他 Kiro 客户端，Prism 处理不了那边的等待，只显示为运行中（设计决定 D13）。
 			wantMeta["status"] = "running"
-		case "waiting_on_user":
-			wantMeta["status"] = "waiting_approval"
 		}
 		if !maps.Equal(hint.Metadata, wantMeta) {
 			t.Errorf("会话 %s 的 Metadata = %v，应为 %v（需求 8.3）", spec.SessionID, hint.Metadata, wantMeta)

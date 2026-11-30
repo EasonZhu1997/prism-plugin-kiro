@@ -2,7 +2,7 @@ package adapter
 
 // 本文件以进程内的 Fake ACP 代理测试 control.go 的切换动作（任务 26.2）：model.switch、reasoning.switch、permission.switch
 // 与 plan.set 各以正确的参数调用 session/set_config_option 或 session/set_mode；成功后返回 details_confirmed 与刷新的详情，
-// 订阅在 5 秒内收到新值的 session.updated，会话随即关闭；切换模型后推理强度控件按最新公布的 configOptions 出现或省略；目标
+// 订阅在 5 秒内收到新值的 session.info（D13），会话随即关闭；切换模型后推理强度控件按最新公布的 configOptions 出现或省略；目标
 // 过期时不调用 Kiro CLI；Kiro CLI 拒绝时返回中文说明与脱敏的原始错误、详情保持切换前的值；会话被其他客户端占用时返回
 // session_in_use；有插件发起的 Active_Turn 时直接在已打开的会话上执行。测试辅助以 controlTest 开头，
 // control_rename_delete_test.go 共用。
@@ -152,8 +152,8 @@ func controlTestLoadedAndClosed(t *testing.T, h *harness, sessionID string, mark
 // effortLevel 与 autopilot 调用 session/set_config_option；plan.set 为 true 时以 quick-spec（未公布时为 spec）、为 false 时以
 // vibe 调用 session/set_mode）、需求 18.9（成功后返回 OK、details_confirmed 为 true 与刷新后的 Detail_Snapshot，之后的
 // readDetail 同样是新值）、需求 18.14（plan.set 之后新的 plan.set 目标取相反值）、需求 18.15（权限选项 on、off 的标签）、
-// 需求 13.4（订阅在 5 秒内收到 detail_snapshot 已是新值的 session.updated）、需求 9.7（会话未打开时为切换加载，切换后立即
-// session/close）
+// 需求 13.4（订阅在 5 秒内收到 detail_snapshot 已是新值的事件：没有插件 Turn 时为 idle 的 session.info，不推送
+// session.updated，设计决定 D13）、需求 9.7（会话未打开时为切换加载，切换后立即 session/close）
 func TestControlSessionSwitchCallsACP(t *testing.T) {
 	const id = controlTestSession
 	permOn := map[string]any{"id": "on", "label": permissionLabelOn, "target": map[string]any{"option_id": "on"}, "available": true}
@@ -258,12 +258,17 @@ func TestControlSessionSwitchCallsACP(t *testing.T) {
 			}
 			controlTestLoadedAndClosed(t, h, id, mark)
 
-			sub.waitFor("detail_snapshot 已是新值的 session.updated", func(e pluginbridge.PluginEvent) bool {
+			sub.waitFor("detail_snapshot 已是新值的 session.info", func(e pluginbridge.PluginEvent) bool {
 				snap, _ := e.Payload[payloadDetailSnapshot].(map[string]any)
-				return e.Type == eventSessionUpdated && snap != nil && c.check(snap)
+				return e.Type == eventSessionInfo && e.Status == statusIdle && snap != nil && c.check(snap)
 			})
 			if elapsed := time.Since(start); elapsed > controlTestEventWait {
-				t.Errorf("订阅在 %v 之后才收到新值的 session.updated，应在 %v 之内", elapsed, controlTestEventWait)
+				t.Errorf("订阅在 %v 之后才收到新值的 session.info，应在 %v 之内", elapsed, controlTestEventWait)
+			}
+			for _, e := range sub.snapshot() {
+				if e.Type == eventSessionUpdated {
+					t.Errorf("没有插件 Turn 时切换只应推送 session.info，实际收到 session.updated：%q", e.Summary)
+				}
 			}
 			if snap := controlTestDetail(t, h, id); !c.check(snap) {
 				t.Errorf("%s 之后 readDetail 不是新值：%#v", c.action, snap)
@@ -487,13 +492,15 @@ func TestControlSessionSwitchRejected(t *testing.T) {
 
 // 覆盖：需求 9.7、9.8（会话有插件发起的 Active_Turn 时切换直接在已打开的会话上执行：不重复加载，切换之后不关闭，Turn 结束后
 // 才关闭）、需求 18.9、18.17（切换成功并返回刷新后的详情，运行状态仍为 running）、需求 13.4（订阅收到运行中的
-// session.updated，detail_snapshot 已是新值）
+// session.updated，detail_snapshot 已是新值；设计决定 D13：Turn 进行中的刷新事件保持 session.updated、带 run_id，并带截至
+// 此刻的回复 text，Hub 的转发路径不会用 summary 覆盖流式回复）
 func TestControlSessionSwitchDuringActiveTurn(t *testing.T) {
 	const id = controlTestSession
 	h := harnessNew(t, controlTestRunningScenario())
 	sub := h.subscribe(h.native(id))
 	turn := h.prompt(id, "开始一个长任务")
 	h.eventually("Turn 被受理", turn.IsAcked)
+	sub.waitFor("回复片段的进度事件", func(e pluginbridge.PluginEvent) bool { return e.Payload[payloadText] == "处理中" })
 
 	mark := h.mark()
 	res, err := controlTestControl(h, id, actionPermissionSwitch, controlTestOption("off"), "")
@@ -513,11 +520,14 @@ func TestControlSessionSwitchDuringActiveTurn(t *testing.T) {
 	if !h.sm.IsOpen(id) || h.sm.Usage(id) != 1 {
 		t.Errorf("切换之后会话应仍为 Turn 打开、计数为 1，实际 open=%v usage=%d", h.sm.IsOpen(id), h.sm.Usage(id))
 	}
-	sub.waitFor("运行中、权限为 off 的 session.updated", func(e pluginbridge.PluginEvent) bool {
+	ev := sub.waitFor("运行中、权限为 off 的 session.updated", func(e pluginbridge.PluginEvent) bool {
 		snap, _ := e.Payload[payloadDetailSnapshot].(map[string]any)
 		return e.Type == eventSessionUpdated && e.Status == statusRunning && e.Payload[payloadRunID] == turn.RunID() &&
 			controlTestCurrent(snap, "current_permission") == "off"
 	})
+	if ev.Payload[payloadText] != "处理中" {
+		t.Errorf("Turn 进行中的刷新事件应带截至此刻的回复 text，实际为 %v", ev.Payload[payloadText])
+	}
 
 	h.world.OpenGate(controlTestGate)
 	h.waitTurn(turn)

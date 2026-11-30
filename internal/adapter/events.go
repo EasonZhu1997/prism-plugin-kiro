@@ -5,9 +5,20 @@ package adapter
 // 推送给订阅经 subscribe.go 的 publishSessionEvent。
 //
 // 事件约定（各组构造事件时遵守）：每个事件的 payload 带 session_id 与 native_session（sessionEvent 自动加入）；
-// 会话目录信息变化的事件（轮询发现的 session.updated 与 session.deleted、重命名、删除）与 run.* 终态事件另带
-// session_hint；运行状态、审批或当前选择（模型、推理强度、模式、权限）变化的事件带最新的 detail_snapshot（detail.go 的
-// detailSnapshot）。图片附件只带 name、mime_type 与 kind=image。
+// 会话目录信息变化的事件（轮询发现的变化与删除、重命名、删除）与 run.* 终态事件另带 session_hint（含与 listSessions
+// 相同的 metadata）；运行状态、审批或当前选择（模型、推理强度、模式、权限）变化的事件带最新的 detail_snapshot（detail.go
+// 的 detailSnapshot）。图片附件只带 name、mime_type 与 kind=image。
+//
+// 事件类型（设计决定 D13）。Hub 0.1.24 的反向同步（internal/bridge/reverse_sync.go 的 handleEvent）先应用 payload 中的
+// detail_snapshot 与 session_hint（publishWatcherProjection，任何类型都执行），再把 session.info 以外的事件作为对话事件转给
+// Panel（shouldSuppressConversationEvent 只屏蔽 session.info），消息文本依次取 payload 的 text、delta、message、content、
+// item，都没有时取 summary（router.go 的 assistantTextFromEvent）。因此只刷新 Hub 目录条目或缓存详情、不带新对话内容的
+// 事件一律用 session.info（eventSessionInfo），status、summary 与 payload 不变：没有已受理插件 Turn 时的目录变化（本文件）、
+// 轮询发现的标题、updatedAt 与 status 变化（subscribe.go）、prompt 被拒之后的详情刷新（send.go）、切换成功与重命名之后的
+// 刷新（control.go）。Turn 的进度、Turn 进行中（已受理、带 run_id）的目录变化与刷新、run.* 终态、approval.* 与
+// session.deleted 保持原类型。Turn 进行中的 session.updated 在已有回复时带截至此刻的回复 payload.text：Hub 的转发路径
+// （router.go 的 handleNativeEvent）把这次运行的事件都当作同一条助手消息转给 Panel，只有 summary 的事件会用 summary
+// 覆盖已经显示的流式回复。
 //
 // 映射（eventsForUpdate、eventsForCatalogChange 与 terminalEvent 只构造事件、不推送；handle* 构造之后交给
 // publishSessionEvent）：
@@ -23,12 +34,13 @@ package adapter
 //   - agent_thought_chunk 与 session_info_update（包括 turn_end 与 turn_completion）只是进度：除了上面的 run.started 不产生
 //     事件，思考内容从不进入 summary 与 payload.text（需求 13.3、14.2）。
 //   - config_option_update 或 current_mode_update 改变了目录（LiveUpdate.CatalogChanged），以及 session/load 返回后目录与
-//     加载前不同（CatalogChange）→ session.updated，带 detail_snapshot（需求 13.4、13.11）。
+//     加载前不同（CatalogChange）→ 带 detail_snapshot 的 session.info（idle）；该会话有已受理的插件 Turn 时为带 run_id、
+//     有回复时另带 text 的 session.updated（running）（需求 13.4、13.11；D13）。
 //   - Turn 结束 → terminalEvent 的 run.completed、run.interrupted 或 run.failed，按 Run_ID 只构造一次。
 //
 // 进度事件的 payload.text 是回复摘要（回复为空时省略）：Hub 把它（没有时取 summary）当作会话事件中助手消息的文本，工具
 // 步骤的事件因此不会替换已经显示的回复。进度事件与目录事件都不带 session_hint：Hub 用 session_hint 整条替换远端会话目录
-// 中的条目（状态记为 idle），只有终态事件才带。
+// 中的条目，只有终态事件才带（它的 metadata 按 Turn 结束之后的状态给出，见 eventsTerminalHint）。
 //
 // 长度上限：summary 与 payload.text 至多 600 个字符，工具标题至多 200 个字符，图片元数据至多 32 项；sessionEvent 对任何
 // 事件检查编码后的大小，接近 bridgeserver 的 2 MiB 单行上限时依次省略 detail_snapshot、图片元数据、text 与 tool。
@@ -51,10 +63,14 @@ import (
 	"github.com/EasonZhu1997/prism-plugin-kiro/internal/redact"
 )
 
-// Plugin_Event 的 type（设计 Plugin_Event 类型一节）。
+// Plugin_Event 的 type（设计 Plugin_Event 类型一节；session.info 见设计决定 D13）。
 const (
-	eventRunStarted       = "run.started"
-	eventSessionUpdated   = "session.updated"
+	eventRunStarted     = "run.started"
+	eventSessionUpdated = "session.updated"
+	// eventSessionInfo 是只刷新 Hub 会话目录条目或缓存详情、不带新对话内容的事件（设计决定 D13，见文件开头）：Hub 0.1.24
+	// 照常应用它的 detail_snapshot 与 session_hint，但不把它作为对话事件转给 Panel（reverse_sync.go 的
+	// shouldSuppressConversationEvent 只屏蔽这一种类型），其他类型都会以 text（没有时取 summary）显示为一条消息。
+	eventSessionInfo      = "session.info"
 	eventSessionDeleted   = "session.deleted"
 	eventApprovalRequired = "approval.required"
 	eventApprovalResolve  = "approval.resolve"
@@ -95,6 +111,10 @@ const (
 
 // hintChangeDeleted 是 session_hint.change 表示删除的取值，Hub 据此从远端会话目录中移除该会话（需求 13.7、19.6）。
 const hintChangeDeleted = "deleted"
+
+// hintKeyMetadata 是 session_hint 中会话元数据的键：agent_mode、source 与运行状态 status，与 listSessions 的
+// NativeSessionHint.Metadata 由同一个函数生成（sessions.go 的 sessionsHintMetadata；设计决定 D13）。
+const hintKeyMetadata = "metadata"
 
 // 长度上限与保留期。
 const (
@@ -197,7 +217,8 @@ func (a *Adapter) handleTurnEnded(rec kiro.TurnRecord) {
 }
 
 // handleCatalogChanged 处理 SessionHooks.CatalogChanged（需求 13.11）：session/load 返回后当前选择或 Option_Catalog 与
-// 加载前不同，推送 eventsForCatalogChange 构造的带 detail_snapshot 的 session.updated。
+// 加载前不同，推送 eventsForCatalogChange 构造的带 detail_snapshot 的事件。加载发生在 prompt 写出之前，通常还没有已受理的
+// 插件 Turn，事件为 session.info（设计决定 D13：Hub 0.1.24 只用它刷新缓存详情，不在 Panel 的对话中显示）。
 func (a *Adapter) handleCatalogChanged(c kiro.CatalogChange) {
 	a.publishSessionEvent(c.SessionID, a.eventsForCatalogChange(c))
 }
@@ -249,16 +270,20 @@ func (a *Adapter) nativeSessionPayload(sessionID string) map[string]any {
 }
 
 // sessionHint 返回 payload 中的 session_hint：title（至多 500 个字符）、cwd 与 last_activity_at（rec.UpdatedAt 的
-// RFC 3339 UTC 时间，为零值时省略），以及 plugin_id 与 rec.SessionID 非空时的 native_session_id、native_thread_id；
-// change 非空时附带 change（删除时为 hintChangeDeleted）。Hub 据此增量更新远端会话目录（需求 13.6、13.7、19.5、19.6）：
-// 目录条目被整条替换，标题与 cwd 为空时目录中也显示为空，所以调用方要传入完整的会话记录。
-// 调用方：本文件的 run.* 终态事件、subscribe.go 轮询的 session.updated 与 session.deleted（19.2）、control.go 的 rename 与
-// delete（26.2）。
+// RFC 3339 UTC 时间，为零值时省略），plugin_id 与 rec.SessionID 非空时的 native_session_id、native_thread_id，以及
+// metadata（sessions.go 的 sessionsHintMetadata：agent_mode、source 与只按会话记录的 status 得出的运行状态）；change 非空时
+// 附带 change（删除时为 hintChangeDeleted）。Hub 据此增量更新远端会话目录（需求 13.6、13.7、19.5、19.6）：目录条目被整条
+// 替换，Metadata 同样取自提示（Hub 0.1.24 reverse_sync.go 的 indexHintFromPluginEvent），标题、cwd 与 metadata 缺少的部分在
+// 目录中随之清空，所以调用方要传入完整的会话记录（设计决定 D13：提示不带 metadata 时，每个轮询事件都会抹掉 listSessions
+// 给出的 agent_mode、source 与 status，会话列表的状态来回跳）。这里的 metadata 不计插件自己的 Active_Turn 与待处理审批：
+// 推送事件时用 sessionHintNow，终态事件见 eventsTerminalHint。
+// 调用方：本文件的 sessionHintNow 与 run.* 终态事件、subscribe.go 比较标题（19.2）。
 func sessionHint(rec kiro.SessionSummary, change string) map[string]any {
 	hint := map[string]any{
-		"plugin_id": PluginID,
-		"title":     eventsTruncate(rec.Title, eventsMaxHintTitleRunes),
-		"cwd":       rec.Cwd,
+		"plugin_id":     PluginID,
+		"title":         eventsTruncate(rec.Title, eventsMaxHintTitleRunes),
+		"cwd":           rec.Cwd,
+		hintKeyMetadata: sessionsHintMetadata(rec, false, false),
 	}
 	if rec.SessionID != "" {
 		hint["native_session_id"] = rec.SessionID
@@ -273,11 +298,22 @@ func sessionHint(rec kiro.SessionSummary, change string) map[string]any {
 	return hint
 }
 
+// sessionHintNow 返回 sessionHint(rec, change)，其中 metadata 按插件此刻在该会话上的状态给出（sessions.go 的
+// hintMetadata：插件有待处理的审批时 status 为 waiting_approval，有 Active_Turn 时为 running），与同一时刻 listSessions 为
+// 这条记录返回的 NativeSessionHint.Metadata 相同（设计决定 D13）。只读内存，不发 ACP 请求，可以在钩子中调用。
+// 调用方：subscribe.go 轮询的 session.info 与 session.deleted（19.2）、control.go 的 rename 与 delete（26.2）。
+func (a *Adapter) sessionHintNow(rec kiro.SessionSummary, change string) map[string]any {
+	hint := sessionHint(rec, change)
+	hint[hintKeyMetadata] = a.hintMetadata(rec, "")
+	return hint
+}
+
 // terminalEvent 把 Turn 的终态记录映射为终态 Plugin_Event（设计 Property 10 的单一映射；需求 4.8、13.10、14.3–14.7、
 // 14.12）：end_turn 为 run.completed（summary 为最终回复的前 600 个字符）；cancelled 为 run.interrupted；refusal、
 // max_tokens、max_turn_requests 与 prompt 的错误、进程意外退出为 run.failed（summary 为脱敏的中文原因：额度用尽、需要
 // 认证与会话占用用固定提示）。payload 恒含 run_id、session_id 与 native_session；会话记录已缓存时带 session_hint
-// （last_activity_at 不早于 Turn 结束的时间）；另带 detail_snapshot、stop_reason、error_kind、process_exited 与 prompt
+// （last_activity_at 不早于 Turn 结束的时间，metadata 按 Turn 结束之后的状态，见 eventsTerminalHint）；另带
+// detail_snapshot、stop_reason、error_kind、process_exited 与 prompt
 // 中图片的元数据（各自有值时）。ID 为“<Run_ID>:<status>”，CreatedAt 为 Turn 结束的时间。
 // 同一 Run_ID 只构造一次并缓存（保留 a.turnRetention），之后的调用返回缓存的副本：handleTurnEnded 推送的事件与 waitForRun
 // 的返回值因此相同。并发调用同样得到同一份结果。
@@ -333,14 +369,15 @@ func (a *Adapter) eventsForUpdate(u kiro.LiveUpdate) []pluginbridge.PluginEvent 
 	return out
 }
 
-// eventsForCatalogChange 构造 session/load 返回后目录变化的 session.updated（需求 13.11），带 detail_snapshot。加载发生在
-// prompt 写出之前，此时插件的 Turn 还没有被受理，事件的 status 通常为 idle、不带 run_id（见 eventsCatalog）。
+// eventsForCatalogChange 构造 session/load 返回后目录变化的事件（需求 13.11），带 detail_snapshot。加载发生在 prompt 写出
+// 之前，此时插件的 Turn 还没有被受理，事件通常为 idle 的 session.info、不带 run_id；会话已有受理过的插件 Turn 时为带 run_id
+// 与该 Turn 截至此刻回复的 session.updated（见 eventsCatalog；设计决定 D13）。
 func (a *Adapter) eventsForCatalogChange(c kiro.CatalogChange) pluginbridge.PluginEvent {
-	runID := ""
+	runID, reply := "", ""
 	if t, ok := a.sm.ActiveTurn(c.SessionID); ok && a.eventsStarted(t.RunID()) {
-		runID = t.RunID()
+		runID, reply = t.RunID(), t.Snapshot().Reply
 	}
-	return a.eventsCatalog(c.SessionID, runID, "")
+	return a.eventsCatalog(c.SessionID, runID, reply)
 }
 
 // eventsRunStarted 构造 Turn 的第一个进度事件 run.started：运行状态变为 running，带 detail_snapshot 与 prompt 中图片的
@@ -362,20 +399,23 @@ func (a *Adapter) eventsRunStarted(u kiro.LiveUpdate, isTool bool) pluginbridge.
 	return a.sessionEvent(u.SessionID, eventRunStarted, statusRunning, summary, extra)
 }
 
-// eventsCatalog 构造目录或当前选择变化的 session.updated（需求 13.4、13.11），带 detail_snapshot。runID 非空表示该会话
-// 有已受理的插件 Turn：status 为 running 并带 run_id（Hub 把它归入这次运行，不重复显示），reply 是该 Turn 截至此刻的回复；
-// 否则 status 为 idle。
+// eventsCatalog 构造目录或当前选择变化的事件（需求 13.4、13.11；设计决定 D13），带 detail_snapshot：
+//   - runID 为空（该会话没有已受理的插件 Turn）时为 idle 的 session.info：它只刷新 Hub 缓存的详情，Hub 0.1.24 不把
+//     session.info 作为对话事件转给 Panel（reverse_sync.go 的 shouldSuppressConversationEvent），否则“设置已更新”的 summary
+//     会显示为一条助手消息。
+//   - runID 非空时为 running 的 session.updated 并带 run_id（Hub 把它归入这次运行，不重复显示），reply 是该 Turn 截至此刻的
+//     回复，不为空时前 600 个字符放进 payload.text：Hub 的转发路径（router.go 的 handleNativeEvent）把这次运行的事件都当作
+//     同一条助手消息，消息文本取 text、没有时取 summary（assistantTextFromEvent），不带 text 会用 summary 覆盖流式回复。
 func (a *Adapter) eventsCatalog(sessionID, runID, reply string) pluginbridge.PluginEvent {
-	status := statusIdle
 	extra := map[string]any{payloadDetailSnapshot: a.detailSnapshot(sessionID)}
-	if runID != "" {
-		status = statusRunning
-		extra[payloadRunID] = runID
-		if text := eventsReplySummary(reply); text != "" {
-			extra[payloadText] = text
-		}
+	if runID == "" {
+		return a.sessionEvent(sessionID, eventSessionInfo, statusIdle, eventsSummaryCatalog, extra)
 	}
-	return a.sessionEvent(sessionID, eventSessionUpdated, status, eventsSummaryCatalog, extra)
+	extra[payloadRunID] = runID
+	if text := eventsReplySummary(reply); text != "" {
+		extra[payloadText] = text
+	}
+	return a.sessionEvent(sessionID, eventSessionUpdated, statusRunning, eventsSummaryCatalog, extra)
 }
 
 // eventsProgressExtra 返回进度事件共有的 payload：run_id，以及回复不为空时的回复摘要 text。
@@ -538,6 +578,10 @@ func (a *Adapter) eventsReasonText(reason string) string {
 // eventsTerminalHint 返回终态事件的 session_hint：取缓存的会话记录，标题优先用 Turn 期间看到的 liveTitle，
 // last_activity_at 不早于 Turn 结束的时间。没有缓存的记录时返回 nil：Hub 会用 session_hint 整条替换目录条目，缺少标题与
 // cwd 的提示会把它们清空。
+//
+// metadata 按 Turn 结束之后的状态给出（设计决定 D13）：缓存的 status 可能是 Turn 进行中读到的 in_progress（session/list
+// 报告本进程的运行状态），这次 Turn 仍待处理的审批要在 TurnEnded 之后才以 cancelled 收敛，二者都不计入；否则 Hub 的会话
+// 目录在 Turn 结束后仍显示运行中或待审批，而带过 session_hint 之后的轮询只在标题不同时才推送，不会把它纠正过来。
 func (a *Adapter) eventsTerminalHint(rec kiro.TurnRecord, liveTitle string) map[string]any {
 	cached, ok := a.cachedSession(rec.SessionID)
 	if !ok {
@@ -552,7 +596,10 @@ func (a *Adapter) eventsTerminalHint(rec kiro.TurnRecord, liveTitle string) map[
 	if rec.EndedAt.After(cached.UpdatedAt) {
 		cached.UpdatedAt = rec.EndedAt
 	}
-	return sessionHint(cached, "")
+	cached.Status = ""
+	hint := sessionHint(cached, "")
+	hint[hintKeyMetadata] = a.hintMetadata(cached, rec.RunID)
+	return hint
 }
 
 // ---- 本组的状态 ----

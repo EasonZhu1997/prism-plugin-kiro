@@ -4,10 +4,12 @@
 // 并在每次 session/new、session/load、session/close 成功后写 method=<方法> session_id=<会话 ID> 的日志。
 //
 // 它只服务于 conformance/driver 的测试，不是插件实现：只覆盖驱动走到的路径，不做错误恢复、重启与并发控制。
-// 环境变量 STUB_FAULT 让它故意偏离设计，用来验证驱动能发现问题：
+// 只刷新目录条目或详情的事件（目录变化、重命名）按设计决定 D13 推送：没有已受理的 Turn 时为 session.info，Turn 进行中为
+// 带 run_id 与当前回复 text 的 session.updated。环境变量 STUB_FAULT 让它故意偏离设计，用来验证驱动能发现问题：
 //
-//	drop_terminal_event  Turn 结束时不向订阅推送终态事件（waitForRun 照常返回）
-//	keep_session_open    Turn 结束后不关闭会话
+//	drop_terminal_event   Turn 结束时不向订阅推送终态事件（waitForRun 照常返回）
+//	keep_session_open     Turn 结束后不关闭会话
+//	bare_session_updated  刷新事件推送成既无 text 又无 run_id 的 session.updated（D13 之前的形状）
 package main
 
 import (
@@ -25,6 +27,7 @@ import (
 const (
 	faultDropTerminal = "drop_terminal_event"
 	faultKeepOpen     = "keep_session_open"
+	faultBareUpdate   = "bare_session_updated"
 )
 
 const (

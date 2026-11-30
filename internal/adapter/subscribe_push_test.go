@@ -367,8 +367,9 @@ func TestSubscribeRequiresSessionID(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 13.1（积压规则：队列满时丢弃最旧的进度事件，终态、审批、删除与带 session_hint 的事件保留；队列里只剩这类事件时
-// 丢弃最旧的一条；每次积压只报告一次开始丢弃，队列清空时报告丢弃的总数）
+// 覆盖：需求 13.1（积压规则：队列满时丢弃最旧的进度事件，终态、审批、删除、session.info 与带 session_hint 的事件保留；队列里
+// 只剩这类事件时丢弃最旧的一条；每次积压只报告一次开始丢弃，队列清空时报告丢弃的总数）；设计决定 D13（session.info 不论是否
+// 带 session_hint，都与带 session_hint 的 session.updated 同等对待）
 func TestSubscribeQueueDropPolicy(t *testing.T) {
 	progress := func(i int) pluginbridge.PluginEvent {
 		return pluginbridge.PluginEvent{ID: fmt.Sprintf("p%d", i), Type: eventSessionUpdated}
@@ -381,6 +382,8 @@ func TestSubscribeQueueDropPolicy(t *testing.T) {
 		{ID: "k-resolve", Type: eventApprovalResolve},
 		{ID: "k-deleted", Type: eventSessionDeleted},
 		{ID: "k-hint", Type: eventSessionUpdated, Payload: map[string]any{payloadSessionHint: map[string]any{"title": "标题"}}},
+		{ID: "k-info", Type: eventSessionInfo, Payload: map[string]any{payloadDetailSnapshot: map[string]any{"status": statusIdle}}},
+		{ID: "k-info-hint", Type: eventSessionInfo, Payload: map[string]any{payloadSessionHint: map[string]any{"title": "标题"}}},
 	}
 	for _, ev := range keep {
 		if !subscribeKeep(ev) {
@@ -433,5 +436,18 @@ func TestSubscribeQueueDropPolicy(t *testing.T) {
 	}
 	if ev, _, _ := sub.pop(); ev.ID != "t1" {
 		t.Errorf("队列里只有需要保留的事件时应丢弃最旧的一条，队首应为 t1，实际为 %s", ev.ID)
+	}
+
+	// 队首是只带 detail_snapshot 的 session.info、其余都是进度事件时，队列满了先丢弃进度事件，session.info 留在队首。
+	info := &subscribeSub{signal: make(chan struct{}, 1)}
+	info.push(keep[7])
+	for i := 1; i < subscribeQueueLimit; i++ {
+		info.push(progress(i))
+	}
+	if dropped, _ := info.push(keep[8]); dropped != eventSessionUpdated {
+		t.Errorf("队列满时应先丢弃进度事件而不是 session.info，实际丢弃 %q", dropped)
+	}
+	if ev, _, _ := info.pop(); ev.ID != keep[7].ID {
+		t.Errorf("session.info 应保留在队首，实际队首为 %s", ev.ID)
 	}
 }

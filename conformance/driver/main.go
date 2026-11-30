@@ -8,7 +8,9 @@
 // 依次验证 probe、discover、listSessions、attachSession 与 conversation.select、openDraft、controlDraft、
 // startDraftWithMessage、subscribe、waitForRun、带选择的草稿、readHistoryStream、controlSession（model.switch、
 // reasoning.switch、plan.set、permission.switch 与 rename）、工具审批、interrupt、delete 与 close，最后用 fake
-// 的记录确认插件只调用了已公布的方法、每次用完会话都以 session/close 关闭、没有留下打开的会话。
+// 的记录确认插件只调用了已公布的方法、每次用完会话都以 session/close 关闭、没有留下打开的会话。插件 stdout 的
+// 每一行全程受检（只写 PluginBridge 消息、字段为 snake_case、单行小于 2 MiB），收到的 Plugin_Event 中也不得有只带
+// summary、既无 text 又无 run_id 的 session.updated（设计决定 D13），违反时所在步骤失败。
 //
 // 用法：
 //

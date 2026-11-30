@@ -61,7 +61,10 @@
 //	selectConversation(ctx, req)                                        （sessions.go，18.1）：control.go 的分发
 //	sessionEvent(id, type, status, summary, extra) PluginEvent          （events.go，19.1）：events.go、approval.go（22.1）、control.go（26.2）、subscribe.go（19.2）
 //	nativeSessionPayload(id) map[string]any                             （events.go，19.1）：sessionEvent
-//	sessionHint(rec, change) map[string]any                             （events.go，19.1）：events.go、subscribe.go（19.2）、control.go（26.2）
+//	sessionHint(rec, change) map[string]any                             （events.go，19.1）：events.go、subscribe.go（19.2）
+//	sessionHintNow(rec, change) map[string]any                          （events.go，D13）：subscribe.go（19.2）、control.go（26.2）
+//	sessionsHintMetadata(rec, pluginTurn, pluginApproval) map[string]string （sessions.go，D13）：sessions.go、events.go（19.1）
+//	hintMetadata(rec, endedRunID) map[string]string                     （sessions.go，D13）：events.go（19.1）
 //	terminalEvent(rec kiro.TurnRecord) PluginEvent                      （events.go，19.1）：events.go、wait.go（21.1）
 //	publishSessionEvent(id, ev)                                         （subscribe.go，19.2）：events.go（19.1）、approval.go（22.1）、control.go（26.2）
 //	closeSubscriptions()                                                （subscribe.go，19.2）：probe.go Close（17.2）

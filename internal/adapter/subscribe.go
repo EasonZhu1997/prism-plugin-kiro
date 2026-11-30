@@ -8,8 +8,9 @@ package adapter
 // 被慢的消费方拖住，各订阅之间也互不影响（需求 6.7、13.1）。事件原样交出，不修改 payload（同一事件交给同一会话的多个订阅
 // 时共享 payload，消费方只读），终态事件因此与 waitForRun 的返回值相同（需求 13.10）。队列积压到 subscribeQueueLimit 条时
 // 丢弃最旧的进度事件（run.started 与不带 session_hint 的 session.updated：之后的进度事件带着截至当时的回复摘要）；终态、
-// 审批、删除与带 session_hint 的目录事件尽量保留，队列里只剩这类事件时才丢弃其中最旧的一条。每次积压只在开始丢弃时记录
-// 一条中文日志，积压消除时再记录丢弃的总数。
+// 审批、删除、session.info 与带 session_hint 的 session.updated 尽量保留（session.info 只刷新 Hub 的目录条目或缓存详情，
+// 丢掉它详情就停在旧值，设计决定 D13），队列里只剩这类事件时才丢弃其中最旧的一条。每次积压只在开始丢弃时记录一条中文
+// 日志，积压消除时再记录丢弃的总数。
 //
 // 退订。bridgeserver 在 unsubscribe、stdout 不可写或服务端关闭时取消订阅的 context：转发 goroutine 随即移除订阅并关闭
 // channel，之后不再推送（需求 13.8）。closeSubscriptions（adapter.close）结束全部订阅并停止轮询；之后 Subscribe 返回错误，
@@ -19,14 +20,20 @@ package adapter
 // 不加载会话），一次读取覆盖全部被订阅的会话。有新会话被订阅时立即读一次作为基线，之后每隔 a.pollInterval（默认 25 秒，
 // 在 a.clock 上计时）读一次，单次读取以 a.responseDeadline 为限；没有任何订阅时不读取，也不计时。每轮只比较没有插件发起
 // Active_Turn 的被订阅会话（Turn 进行中由实时更新推送事件）：
-//   - 与上一次看到的记录相比标题、updatedAt 或 status 变化时，推送 status 为 idle、带 session_hint 的 session.updated；
+//   - 与上一次看到的记录相比标题、updatedAt 或 status 变化时，推送 status 为 idle、带 session_hint 的 session.info；
 //   - 之前看到过、这次不在列表中时，推送 session.deleted，session_hint 取上一次看到的完整记录、change 为 deleted，之后不再
-//     重复；之后又出现在列表中时推送 session.updated，让 Hub 恢复目录条目；
+//     重复；之后又出现在列表中时推送 session.info，让 Hub 恢复目录条目；
 //   - 从未在列表中看到过的会话（例如插件刚新建、尚未出现在列表中）等它出现时才记录基线，不判为删除。
 //
+// 轮询发现的变化只用来刷新 Hub 的会话目录，事件类型因此是 session.info（设计决定 D13）：Hub 0.1.24 照常应用它的
+// session_hint，但不把它作为对话事件转给 Panel（internal/bridge/reverse_sync.go 的 shouldSuppressConversationEvent）。用
+// session.updated 时，Hub 把 summary（“Kiro 会话已更新”）当作一条助手消息显示：会话在其他 Kiro 客户端（例如 Kiro IDE）中
+// 持续更新时，Panel 里每个轮询间隔就多出一条。session_hint 的 metadata 与 listSessions 相同（sessionHintNow），目录条目被
+// 整条替换时不会抹掉 agent_mode、source 与 status。
+//
 // 上一次看到的记录由本文件保存，listSessions 等刷新会话缓存不影响比较。其他组推送带 session_hint 的事件（run.* 终态、重命名）
-// 或 session.deleted 之后，Hub 的会话目录已是最新：下一次比较只在标题与该提示不同时推送 session.updated，插件自己的 Turn
-// 带来的 updatedAt 与 status 变化不再重复推送；session/list 读取期间收到这类事件的会话本轮不比较（列表可能早于该事件）。
+// 或 session.deleted 之后，Hub 的会话目录已是最新：下一次比较只在标题与该提示不同时推送 session.info，插件自己的 Turn 带来
+// 的 updatedAt 与 status 变化不再重复推送；session/list 读取期间收到这类事件的会话本轮不比较（列表可能早于该事件）。
 
 import (
 	"context"
@@ -301,10 +308,12 @@ func subscribeDropIndex(queue []pluginbridge.PluginEvent) int {
 	return 0
 }
 
-// subscribeKeep 报告事件在积压时是否尽量保留：终态、审批与删除事件，以及带 session_hint 的目录事件。
+// subscribeKeep 报告事件在积压时是否尽量保留：终态、审批与删除事件，session.info（只刷新 Hub 的目录条目或缓存详情，与带
+// session_hint 的 session.updated 同等对待，设计决定 D13），以及带 session_hint 的目录事件。
 func subscribeKeep(ev pluginbridge.PluginEvent) bool {
 	switch ev.Type {
-	case eventRunCompleted, eventRunInterrupted, eventRunFailed, eventApprovalRequired, eventApprovalResolve, eventSessionDeleted:
+	case eventRunCompleted, eventRunInterrupted, eventRunFailed, eventApprovalRequired, eventApprovalResolve, eventSessionDeleted,
+		eventSessionInfo:
 		return true
 	}
 	_, hinted := ev.Payload[payloadSessionHint]
@@ -416,7 +425,7 @@ type subscribeChange struct {
 	watch     *subscribeWatch
 	// seq 是比较时的 watch.hintSeq：构造事件期间其他组又推送了该会话的目录提示时放弃推送。
 	seq uint64
-	// rec 是 session.updated 的最新记录，或 session.deleted 时上一次看到的记录。
+	// rec 是 session.info 的最新记录，或 session.deleted 时上一次看到的记录。
 	rec      kiro.SessionSummary
 	deleted  bool
 	retitled bool
@@ -507,7 +516,7 @@ func (a *Adapter) subscribeCompare(ids []string, listed map[string]kiro.SessionS
 			w.gone = true
 			change.rec, change.deleted = w.last, true
 		case w.gone:
-			// 推送过删除后又出现在列表中：推送 session.updated，让 Hub 恢复目录条目。
+			// 推送过删除后又出现在列表中：推送 session.info，让 Hub 恢复目录条目。
 			change.retitled = cur.Title != w.last.Title
 			w.gone, w.last, w.hinted = false, cur, false
 		case w.hinted:
@@ -531,9 +540,10 @@ func (a *Adapter) subscribeCompare(ids []string, listed map[string]kiro.SessionS
 	return out
 }
 
-// subscribeEmit 构造并推送一处变化的事件：session.updated（idle）带最新记录的 session_hint；session.deleted（completed）带
-// 上一次看到的完整记录、change 为 deleted 的 session_hint，native_session 的 cwd 同样取自该记录（会话已不在缓存中）。构造
-// 期间会话已退订、或其他组推送了该会话的目录提示（比这次的列表新）时放弃。
+// subscribeEmit 构造并推送一处变化的事件：session.info（idle，设计决定 D13，见文件开头）带最新记录的 session_hint；
+// session.deleted（completed）带上一次看到的完整记录、change 为 deleted 的 session_hint，native_session 的 cwd 同样取自该
+// 记录（会话已不在缓存中）。两者的 session_hint 都经 sessionHintNow 带上与 listSessions 相同的 metadata。构造期间会话已
+// 退订、或其他组推送了该会话的目录提示（比这次的列表新）时放弃。
 func (a *Adapter) subscribeEmit(c subscribeChange) {
 	var ev pluginbridge.PluginEvent
 	if c.deleted {
@@ -543,15 +553,15 @@ func (a *Adapter) subscribeEmit(c subscribeChange) {
 		}
 		ev = a.sessionEvent(c.sessionID, eventSessionDeleted, statusCompleted, subscribeSummaryDeleted, map[string]any{
 			payloadNativeSession: native,
-			payloadSessionHint:   sessionHint(c.rec, hintChangeDeleted),
+			payloadSessionHint:   a.sessionHintNow(c.rec, hintChangeDeleted),
 		})
 	} else {
 		summary := subscribeSummaryUpdated
 		if c.retitled {
 			summary = subscribeSummaryTitleChanged
 		}
-		ev = a.sessionEvent(c.sessionID, eventSessionUpdated, statusIdle, summary, map[string]any{
-			payloadSessionHint: sessionHint(c.rec, ""),
+		ev = a.sessionEvent(c.sessionID, eventSessionInfo, statusIdle, summary, map[string]any{
+			payloadSessionHint: a.sessionHintNow(c.rec, ""),
 		})
 	}
 	st := a.subs

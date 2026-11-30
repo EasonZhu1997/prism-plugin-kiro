@@ -22,6 +22,13 @@ const (
 	eventHistory = "history.stream"
 )
 
+// Plugin_Event 中会话事件的 type（设计决定 D13）：只刷新 Hub 目录条目或缓存详情、不带新对话内容的事件为 session.info，
+// Turn 的进度与 Turn 进行中的刷新为 session.updated。
+const (
+	eventTypeInfo    = "session.info"
+	eventTypeUpdated = "session.updated"
+)
+
 // response 是插件对一个请求的响应信封 {"id","ok","payload","error"}。
 type response struct {
 	ID      string
@@ -64,6 +71,18 @@ func (e event) sessionID() string {
 
 // runID 返回 Plugin_Event 的 payload.run_id。
 func (e event) runID() string { return str(e.payload()["run_id"]) }
+
+// bareUpdate 报告 Plugin_Event 是否是只带 summary 的 session.updated：既无 payload.text 又无 payload.run_id。Hub 0.1.24 把
+// session.info 以外的事件作为对话事件转给 Panel，消息文本取 payload.text、没有时取 summary（internal/bridge/reverse_sync.go
+// 与 router.go 的 assistantTextFromEvent），这样的事件会在 Panel 的对话中显示为一条“会话已更新”之类的消息；只刷新目录或
+// 详情的事件应为 session.info（设计决定 D13）。
+func (e event) bareUpdate() bool {
+	if e.Name != eventPlugin || e.pluginType() != eventTypeUpdated {
+		return false
+	}
+	p := e.payload()
+	return str(p["text"]) == "" && str(p["run_id"]) == ""
+}
 
 // pluginProc 是以子进程运行的插件：一个 goroutine 读 stdout（响应与事件），一个读 stderr（日志）。
 type pluginProc struct {
@@ -229,6 +248,11 @@ func (p *pluginProc) handleEvent(name string, payload obj, line []byte) {
 		if ev.SubID == "" || ev.Event == nil {
 			p.violation("plugin.event 的载荷应含 subscription_id 与 event 对象：%s", clip(string(line), 160))
 			return
+		}
+		// 全程检查（设计决定 D13）：驱动收到的事件中不得有只带 summary 的 session.updated。
+		if ev.bareUpdate() {
+			p.violation("插件推送了既无 text 又无 run_id 的 session.updated（summary：%s）：Hub 0.1.24 会把 summary 当作 Panel 对话中的"+
+				"一条消息显示，只刷新目录或详情的事件应为 session.info（设计决定 D13）", clip(str(ev.Event["summary"]), 80))
 		}
 	case eventHistory:
 		ev.Body = payload

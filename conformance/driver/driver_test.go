@@ -140,6 +140,22 @@ func TestDriverDetectsSessionLeftOpen(t *testing.T) {
 	}
 }
 
+// 覆盖：需求 21.4、13.4（设计决定 D13：桩插件把只刷新目录或详情的事件推送成既无 text 又无 run_id 的 session.updated，
+// 驱动的全程检查发现它，以非 0 退出码报告中文原因）。
+func TestDriverDetectsBareSessionUpdated(t *testing.T) {
+	requireBinaries(t)
+	t.Setenv("STUB_FAULT", "bare_session_updated")
+	code, out := runDriver(t, "-plugin", stubPath, "-fake-cli", fakeCLIPath, "-work-dir", filepath.Join(t.TempDir(), "work"), "-timeout", "2m")
+	if code != exitFail {
+		t.Fatalf("刷新事件为只带 summary 的 session.updated 时驱动应以退出码 %d 结束，实际 %d：\n%s", exitFail, code, out)
+	}
+	for _, want := range []string{"一致性检查失败", "协议违规：插件推送了既无 text 又无 run_id 的 session.updated"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("输出应包含 %q：\n%s", want, out)
+		}
+	}
+}
+
 // 覆盖：需求 21.4（参数错误或插件不可用时以退出码 2 结束，并输出中文原因）。
 func TestUsageErrors(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "no-such-plugin.exe")

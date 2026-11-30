@@ -51,8 +51,9 @@ func (d *driver) stepDetail(c *checker) error {
 }
 
 // switchAndVerify 执行一次切换动作并核对：ok、details_confirmed、详情的当前值，fake 收到正确的 ACP 调用，
-// 会话随后以 session/close 关闭，readDetail 与订阅的 session.updated 随之变化（需求 18.6–18.9、18.17、9.7、13.4）。
-// check 核对 fake 记录中切换请求的 params。
+// 会话随后以 session/close 关闭，readDetail 与订阅的 session.info 随之变化（需求 18.6–18.9、18.17、9.7、13.4）。
+// 切换之后的刷新只更新 Hub 缓存的详情，类型为 session.info（设计决定 D13：Hub 0.1.24 不把 session.info 作为对话事件转给
+// Panel，其他类型的 summary 会显示为一条消息）。check 核对 fake 记录中切换请求的 params。
 func (d *driver) switchAndVerify(c *checker, action string, target obj, method string, check func(obj) bool, field string, want func(obj) bool, wantText string) {
 	m := d.recMark()
 	evMark := d.plugin.mark()
@@ -82,9 +83,9 @@ func (d *driver) switchAndVerify(c *checker, action string, target obj, method s
 		c.check(want(detail), "%s 之后 readDetail 的 %s 应为 %s，实际为 %s", action, field, wantText, jsonText(detail[field]))
 	}
 	_, ok := d.waitSubEvent(evMark, d.subA, 5*time.Second, func(e event) bool {
-		return e.pluginType() == "session.updated" && e.sessionID() == d.sidA && want(asObj(e.payload()["detail_snapshot"]))
+		return e.pluginType() == eventTypeInfo && e.sessionID() == d.sidA && want(asObj(e.payload()["detail_snapshot"]))
 	})
-	c.check(ok, "%s 之后订阅应在 5 秒内收到 detail_snapshot.%s 为 %s 的 session.updated（需求 13.4）", action, field, wantText)
+	c.check(ok, "%s 之后订阅应在 5 秒内收到 detail_snapshot.%s 为 %s 的 session.info（需求 13.4；设计决定 D13）", action, field, wantText)
 }
 
 // configCall 返回核对 session/set_config_option 参数的函数。
@@ -202,8 +203,8 @@ func (d *driver) stepPermission(c *checker) error {
 	return nil
 }
 
-// 覆盖：需求 19.1、19.2、19.5（Name 去除首尾空白后非空才调用重命名方法；成功后推送带新标题的 session.updated；
-// 重命名不加载会话）。
+// 覆盖：需求 19.1、19.2、19.5（Name 去除首尾空白后非空才调用重命名方法；成功后推送带新标题的 session.info，设计决定
+// D13：重命名只刷新 Hub 的会话目录与缓存详情，不在 Panel 的对话中显示；重命名不加载会话）。
 func (d *driver) stepRename(c *checker) error {
 	m := d.recMark()
 	evMark := d.plugin.mark()
@@ -222,9 +223,9 @@ func (d *driver) stepRename(c *checker) error {
 		}
 	}
 	_, ok := d.waitSubEvent(evMark, d.subA, 5*time.Second, func(e event) bool {
-		return e.pluginType() == "session.updated" && e.sessionID() == d.sidA && str(asObj(e.payload()["session_hint"])["title"]) == title
+		return e.pluginType() == eventTypeInfo && e.sessionID() == d.sidA && str(asObj(e.payload()["session_hint"])["title"]) == title
 	})
-	c.check(ok, "rename 之后订阅应收到 session_hint.title 为新标题的 session.updated（需求 19.5）")
+	c.check(ok, "rename 之后订阅应收到 session_hint.title 为新标题的 session.info（需求 19.5；设计决定 D13）")
 	hint, err := d.listHint(d.sidA)
 	if err != nil {
 		return err

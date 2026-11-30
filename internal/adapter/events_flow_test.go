@@ -339,8 +339,9 @@ func TestEventsFlowSessionHint(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 13.11（session/load 返回后目录有变化时推送 session.updated）与设计 Hub 0.1.24 Integration Constraints
-// （运行状态或当前选择变化的事件带 detail_snapshot：目录变化、run.started 与终态事件带，其余进度事件不带）
+// 覆盖：需求 13.11（session/load 返回后目录有变化时推送带 detail_snapshot 的事件；加载发生在 prompt 写出之前，没有已受理的
+// 插件 Turn，事件为 idle 的 session.info，设计决定 D13）与设计 Hub 0.1.24 Integration Constraints（运行状态或当前选择变化的
+// 事件带 detail_snapshot：目录变化、run.started 与终态事件带，其余进度事件不带）
 func TestEventsFlowCatalogAndDetail(t *testing.T) {
 	sc := harnessSessionScenario(eventsTestSession)
 	sc.Prompt.Default = &fakeacp.TurnSpec{Steps: []fakeacp.Step{
@@ -353,12 +354,12 @@ func TestEventsFlowCatalogAndDetail(t *testing.T) {
 
 	var catalog []pluginbridge.PluginEvent
 	for _, e := range r.all() {
-		if e.ev.Type == eventSessionUpdated && e.ev.Summary == eventsSummaryCatalog {
+		if e.ev.Summary == eventsSummaryCatalog {
 			catalog = append(catalog, e.ev)
 		}
 	}
-	if len(catalog) != 1 || catalog[0].Status != statusIdle || catalog[0].Payload[payloadRunID] != nil {
-		t.Fatalf("首次加载得到目录后应推送 1 个 idle、不带 run_id 的 session.updated：%+v", catalog)
+	if len(catalog) != 1 || catalog[0].Type != eventSessionInfo || catalog[0].Status != statusIdle || catalog[0].Payload[payloadRunID] != nil {
+		t.Fatalf("首次加载得到目录后应推送 1 个 idle、不带 run_id 的 session.info：%+v", catalog)
 	}
 	eventsTestCheckBase(t, catalog[0], eventsTestSession)
 

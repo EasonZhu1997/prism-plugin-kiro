@@ -62,7 +62,7 @@ func (d *driver) steps() []step {
 		{"controlSession model.switch 与 reasoning.switch：调用 session/set_config_option，详情刷新，用完关闭会话", d.stepSwitchModelReasoning},
 		{"controlSession plan.set：在 quick-spec 与 vibe 之间切换，用完关闭会话", d.stepPlanSet},
 		{"controlSession permission.switch：切到 Supervised（autopilot 为 off），用完关闭会话", d.stepPermission},
-		{"controlSession rename：去除首尾空白后重命名，推送带新标题的 session.updated，不加载会话", d.stepRename},
+		{"controlSession rename：去除首尾空白后重命名，推送带新标题的 session.info，不加载会话", d.stepRename},
 		{"工具审批：approval.required、详情中的审批、resolveApproval 只回复 outcome、approval.resolve", d.stepApproval},
 		{"adapter.interrupt：Turn 进行中 2 秒内返回并以 run.interrupted 结束，空闲时不访问 Kiro", d.stepInterrupt},
 		{"controlSession delete：删除会话并推送 session.deleted，不加载会话", d.stepDelete},
