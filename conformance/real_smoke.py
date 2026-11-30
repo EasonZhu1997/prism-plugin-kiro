@@ -3,9 +3,9 @@
 
 通过 stdio 驱动本地构建的插件可执行文件（PluginBridge v4：每行一个 JSON，字段为 snake_case），后端是插件
 自己定位的真实 kiro-cli（可用 --kiro-cli 经 PRISM_KIRO_CLI 指定）。脚本在系统临时目录新建一次性项目，依次验证
-会话列表、经草稿新建会话、发送消息与流式进度、waitForRun、历史流、模型切换、推理强度（Kiro 未公布推理强度
-选项时确认控件被省略）、模式切换（plan.set）、权限切换（permission.switch）、重命名、工具审批（先切到
-Supervised）、中断、图片附件与删除，最后关闭插件。
+会话列表、经草稿新建会话、发送消息与流式进度、waitForRun、历史流、模型切换、推理强度（在公布推理强度选项的
+模型上切换；没有推理强度的模型确认控件被省略）、模式切换（plan.set）、权限切换（permission.switch）、重命名、
+工具审批（先切到 Supervised）、中断、图片附件与删除，最后关闭插件。
 
 运行会消耗 Kiro 账户额度：每个场景至多发送 1 个 prompt，开头打印本次将发送的 prompt 总数（全部场景共 5 个）。
 prompt 都很短，只让 agent 回复标记、数数、识别图片颜色，或在一次性项目目录里执行一条 echo 命令。
@@ -375,6 +375,11 @@ def turn_text(turn: Any, role: str) -> str:
         if isinstance(message, dict) and text_of(message.get("role")).lower() == role:
             parts.append(text_of(message.get("content")))
     return "\n".join(parts)
+
+
+def mentions_red(text: str) -> bool:
+    """回复是否说出红色：英文按整词匹配（长回复中的 hundred、required 一类词不算），中文含“红”即可。"""
+    return bool(re.search(r"\bred\b", text, re.IGNORECASE)) or "红" in text
 
 
 # 设计文档 Manifest 一节的 capabilities，读不到 Manifest 时使用。
@@ -1651,22 +1656,48 @@ def sc_model(step: Step) -> None:
     expect_not_loaded(step, ctx.sid, mark, "被拒绝的 model.switch ")
 
 
-@scenario("reasoning", "推理强度：Kiro 公布 effortLevel 时切换再切回，否则确认详情与草稿都省略该控件",
+def reasoning_choices(snapshot: Any) -> list:
+    return [o for o in as_list(as_dict(snapshot).get("reasoning_options")) if opt_key(o)]
+
+
+def verify_reasoning_switch(step: Step, detail: dict) -> None:
+    """详情公布了推理强度选项时，reasoning.switch 切到另一个取值再切回，逐次核对详情与会话关闭。"""
+    options = reasoning_choices(detail)
+    step.require("reasoning.switch" in action_ids(detail), "详情的 actions 含 reasoning.switch")
+    current = opt_key(detail.get("current_reasoning"))
+    others = [o for o in options if opt_key(o) != current]
+    step.require(bool(others), "reasoning_options 中有当前取值以外的选项")
+    switch_and_verify(step, "reasoning.switch", others[0], "current_reasoning")
+    original = [o for o in options if opt_key(o) == current]
+    if original:
+        switch_and_verify(step, "reasoning.switch", original[0], "current_reasoning")
+
+
+def restore_model(step: Step, option: dict) -> None:
+    """场景中途失败时把测试会话切回原模型（用独立的期限），免得之后的场景用别的模型发送 prompt。"""
+    ops = Ops(step.ctx, 30 * step.ctx.scale)
+    try:
+        frame = ops.rpc("controlSession", {"session": step.ctx.session, "action": "model.switch",
+                                           "target": opt_target(option)}, timeout=20)
+        ok = frame.get("ok") is True
+    except SmokeError:
+        ok = False
+    step.check(ok, "场景中途失败后把测试会话切回模型 %s" % opt_key(option))
+
+
+# reasoning 场景在当前模型没有推理强度时，最多换用几个其他模型寻找公布了 effortLevel 的模型（切换模型不发送 prompt）。
+EFFORT_MODEL_TRIES = 6
+
+
+@scenario("reasoning", "推理强度：在公布 effortLevel 的模型上切换再切回；没有推理强度的模型在详情与草稿中省略该控件",
           deps=("draft",), timeout=120)
 def sc_reasoning(step: Step) -> None:
     ctx = step.ctx
     detail = read_detail(step)
-    options = [o for o in as_list(detail.get("reasoning_options")) if opt_key(o)]
+    options = reasoning_choices(detail)
     if options:
-        step.info("Kiro 公布了推理强度选项（%d 个），验证 reasoning.switch" % len(options))
-        step.require("reasoning.switch" in action_ids(detail), "详情的 actions 含 reasoning.switch")
-        current = opt_key(detail.get("current_reasoning"))
-        others = [o for o in options if opt_key(o) != current]
-        step.require(bool(others), "reasoning_options 中有当前取值以外的选项")
-        switch_and_verify(step, "reasoning.switch", others[0], "current_reasoning")
-        original = [o for o in options if opt_key(o) == current]
-        if original:
-            switch_and_verify(step, "reasoning.switch", original[0], "current_reasoning")
+        step.info("当前模型公布了推理强度选项（%d 个），验证 reasoning.switch" % len(options))
+        verify_reasoning_switch(step, detail)
         return
     step.check(not detail.get("current_reasoning"), "详情省略 current_reasoning")
     step.check("reasoning.switch" not in action_ids(detail), "详情的 actions 不含 reasoning.switch")
@@ -1683,7 +1714,39 @@ def sc_reasoning(step: Step) -> None:
                                         "target": {"option_id": "high"}})
     step.check(not frame.get("ok"), "未公布推理强度时 reasoning.switch 返回错误")
     expect_not_loaded(step, ctx.sid, mark, "被拒绝的 reasoning.switch ")
-    step.info("Kiro CLI %s 未公布推理强度选项（effortLevel），已确认控件被省略" % (ctx.kiro_version or ""))
+    original_model = opt_key(detail.get("current_model"))
+    step.info("当前模型 %s 没有推理强度选项（effortLevel）" % (original_model or "（未知）"))
+
+    # Kiro 按模型公布 effortLevel（3.7.1 实测：切到 claude-opus-5.5 后出现，切回 auto 后消失）。换到公布了推理强度的
+    # 模型验证 reasoning.switch，最后切回原模型；中途失败时同样切回。
+    models = [o for o in as_list(detail.get("model_options")) if opt_key(o)]
+    by_key = {opt_key(o): o for o in models}
+    candidates = [o for o in models if opt_key(o) != original_model][:EFFORT_MODEL_TRIES]
+    if original_model not in by_key or not candidates:
+        step.info("详情没有可换用的其他模型，只确认了推理强度控件被省略")
+        return
+    switched = restored = False
+    try:
+        found = None
+        for option in candidates:
+            switched = True  # 请求超时时 Kiro 可能已经切换，同样需要切回
+            result = as_dict(step.rpc_ok("controlSession", {"session": ctx.session, "action": "model.switch",
+                                                            "target": opt_target(option)}))
+            step.require(result.get("ok") is True, "model.switch（目标 %s）返回 ok" % opt_key(option))
+            if reasoning_choices(result.get("details")):
+                found = option
+                break
+        if found is None:
+            step.info("试过的 %d 个其他模型都没有公布推理强度选项（effortLevel）" % len(candidates))
+        else:
+            step.info("模型 %s 公布了推理强度选项，验证 reasoning.switch" % opt_key(found))
+            verify_reasoning_switch(step, read_detail(step))
+        switch_and_verify(step, "model.switch", by_key[original_model], "current_model")
+        restored = True
+        step.check(not reasoning_choices(read_detail(step)), "切回模型 %s 后详情再次省略推理强度" % original_model)
+    finally:
+        if switched and not restored:
+            restore_model(step, by_key[original_model])
 
 
 def check_agent_mode(step: Step, expected: str) -> None:
@@ -1940,11 +2003,16 @@ def sc_image(step: Step) -> None:
     run_id = send_message(step, session, message, "")
     terminal = wait_run(step, session, run_id, timeout=180)
     step.require(terminal.get("type") == "run.completed", "图片 Turn 以 run.completed 结束（实际 %s）" % terminal.get("type"))
-    summary = text_of(terminal.get("summary")).lower()
-    step.check("red" in summary or "红" in summary, "agent 识别出图片为红色（图片已作为内容块送达）")
+    summary = text_of(terminal.get("summary"))
 
     events = read_history(step, session, "smoke-history-%s-image" % ctx.tag, limit=1)
     turns = history_turns(events)
+    # run.completed 的 summary 只含回复的开头。上一个场景刚中断了同一会话中的 Turn，被中断的请求仍在 Kiro 的会话上下文中，
+    # agent 可能先补答它（实测先数完 1 到 400 再回答 Red），因此以历史中完整的助手回复判断。
+    reply = turn_text(turns[0], "assistant") if turns else ""
+    step.check(mentions_red(summary) or mentions_red(reply), "agent 识别出图片为红色（图片已作为内容块送达）")
+    if mentions_red(reply) and not mentions_red(summary):
+        step.warn("颜色只出现在历史中的完整回复里，不在 run.completed 的 summary（回复开头）中；agent 可能先补答了被中断的请求")
     step.require(len(turns) == 1, "历史流推送了图片所在的最新 Turn")
     users = [m for m in as_list(turns[0].get("messages")) if text_of(as_dict(m).get("role")).lower() == "user"]
     attachments = [a for m in users for a in as_list(as_dict(as_dict(m).get("metadata")).get("attachments")) if isinstance(a, dict)]
