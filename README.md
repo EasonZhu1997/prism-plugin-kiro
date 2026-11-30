@@ -5,21 +5,21 @@
 - **插件 ID**：`kiro`，当前版本 0.1.0
 - **集成模式**：`protocol-native`，经 Kiro CLI 的 ACP 协议工作，不操作 Kiro IDE 窗口
 - **插件协议**：PluginBridge v4，Hub 以子进程启动插件，经 stdio 通信
-- **Kiro CLI**：V3 引擎，开发与实测版本为 3.7.0
+- **Kiro CLI**：V3 引擎。ACP 契约在 3.7.0 上实测，真实环境冒烟测试使用 3.7.1
 - **Prism Hub**：0.1.24 或更高
 
 ## 功能
 
 - **会话列表**：列出 Kiro 会话记录中所有工作目录下的本机会话，带标题、工作目录、最近活动时间与模式。列出、选择、挂载与订阅会话都不会打开会话。
 - **继续会话**：向已有会话发送文本与图片。Kiro 受理消息后插件立即返回回执，不等任务结束。
-- **新建会话**：支持 Panel 的草稿流程，发送首条消息前可以选择模型、推理强度、计划模式与权限；也支持直接用首条消息新建。工作目录必须是本机已存在的绝对路径。
+- **新建会话**：支持 Panel 的草稿流程，发送首条消息前可以选择模型、推理强度、计划模式与权限（草稿中推理强度的条件见“使用说明”）；也支持直接用首条消息新建。工作目录必须是本机已存在的绝对路径。
 - **流式进度**：实时推送回复文本、工具调用（标题、种类与步骤状态）和运行状态。Kiro 的思考内容不进入回复、摘要与历史。
 - **历史流**：按从新到旧推送最近的 Turn（一次提问及其回复，最多 20 个），工具调用显示为步骤；Prism 发起的任务进行中，正文实时更新。Hub 读取插件输出的单行上限为 2 MiB，单个 Turn 过长时，正文与工具输出会被截断并标注“内容过长，已截断”。
 - **反向同步**：对 Prism 订阅的会话轮询会话列表，标题、更新时间或状态变化后 30 秒内推送更新，会话被删除时推送删除。轮询不打开会话。
 - **等待任务**：任务结束后返回最终结果，完成时的摘要为最终回复的前 600 个字符。单次等待最长 15 分钟，到期不会取消 Kiro 中的任务。
-- **中断**：先以“取消”回复待处理的审批，再通知 Kiro 取消任务，2 秒内返回。
+- **中断**：先以“取消”回复待处理的审批，再通知 Kiro 取消任务，2 秒内返回。被中断的请求仍留在会话上下文中，见已知限制第 14 条。
 - **工具审批**：会话权限为 Supervised 时，Kiro 执行工具前的权限请求会以审批卡片推送到 Panel 与眼镜，动作直接使用 Kiro 提供的选项（实测为 Allow、Always allow、Deny、Always deny）。任务结束或被中断时，仍未处理的审批以“取消”收尾。
-- **模型与推理强度切换**：选项来自 Kiro 为该会话公布的配置，推理强度只在 Kiro 公布该选项时出现。
+- **模型与推理强度切换**：选项来自 Kiro 为该会话公布的配置。Kiro 按模型公布推理强度，只有会话当前模型有该选项时才出现推理强度控件。
 - **Vibe/Spec**：在 Panel 上以计划模式开关呈现，见下文“使用说明”。
 - **权限切换**：自动执行（Autopilot）与修改前请求审批（Supervised）。
 - **重命名与删除**：名称去除首尾空白后不能为空；Prism 发起的任务进行中不能删除该会话（返回 session_busy）。不支持置顶与归档。
@@ -32,9 +32,14 @@ v0.1.0 不包含：Kiro IDE 窗口的实时同步与任何 IDE 自动化、Kiro 
 ### 使用说明
 
 - **工具审批需要先切到 Supervised**：Kiro 新会话默认是“自动执行（Autopilot）”，工具调用不经确认直接执行，Prism 收不到审批。需要在 Panel 或眼镜上审批工具调用时，先在会话详情中把权限切换为“修改前请求审批（Supervised）”；新建会话时也可以在草稿中选好，插件会在发送首条消息之前应用。切换只作用于当前会话，新会话仍默认为 Autopilot。
-- **推理强度**：控件只在 Kiro 为会话公布推理强度选项（`effortLevel`）时出现。Kiro CLI 3.7.0 没有这个选项，所以 Panel 上不显示推理强度。
+- **推理强度**：Kiro 按模型公布推理强度选项（`effortLevel`）。会话详情只在当前模型有该选项时显示推理强度控件，切换模型后控件随之出现或消失。Kiro CLI 3.7.1 实测：claude-opus-5.5 有 low、medium、high、xhigh、max 五档，auto 没有。
 - **Vibe/Spec（计划模式开关）**：Hub 0.1.24 没有通用的模式控件，插件把 Kiro 的模式映射为 Panel 上的计划模式开关。当前模式为 `spec` 或 `quick-spec` 时开关为开；为 `vibe` 或其他模式（`plan`、`bug-fix`、`autonomous` 以及 agent 提供的模式）时显示为关。打开开关切到 `quick-spec`（会话没有 `quick-spec` 时用 `spec`），关闭开关切到 `vibe`。会话既没有 `spec` 也没有 `quick-spec` 时不显示开关；没有 `vibe` 时，开关打开后不能在 Panel 上关闭。
-- **草稿中的选项**：草稿的模型、推理强度、权限与计划模式选项，来自插件最近一次打开会话时 Kiro 公布的目录。插件启动后还没有打开过任何会话时，草稿不显示这些选项，新会话使用 Kiro 的默认设置；可以先在 Prism 中查看任一已有会话的历史，再新建会话。草稿中没有选择的项不传给 Kiro，保持 Kiro 的默认值。
+- **草稿中的选项**：草稿的模型、推理强度、权限与计划模式选项，来自插件最近一次从 Kiro 得到的会话目录（打开会话或会话的选项变化时更新，下称“最近目录”）。插件启动后还没有打开过任何会话时，草稿不显示这些选项，新会话使用 Kiro 的默认设置；可以先在 Prism 中查看任一已有会话的历史，再新建会话。草稿中没有选择的项不传给 Kiro，保持 Kiro 的默认值。
+- **草稿中的推理强度**：Kiro 只公布当前模型的推理强度选项，插件无法提前知道其他模型有哪些档位，所以草稿按以下规则处理：
+  - 草稿的模型是你在草稿中选择的模型；没有选择时，取最近目录的当前模型。
+  - 只有草稿的模型就是最近目录的当前模型，并且最近目录有推理强度选项时，草稿才显示推理强度。
+  - 在草稿中换成另一个模型时，已选的推理强度被清除；新模型不是最近目录的当前模型时，推理强度控件也不再显示。
+  - 插件在新会话创建之后、发送首条消息之前应用所选的推理强度。新会话不支持该取值或应用失败时，插件不应用它，只记录一条中文警告，首条消息照常发送，推理强度保持 Kiro 的默认设置。
 
 ## 架构
 
@@ -59,15 +64,16 @@ kiro-cli acp --agent-engine=v3（插件启动并独占的后台进程，只有�
 - **会话占用**：Kiro 把会话的占用记在最先打开它的 kiro-cli 进程名下，直到该进程关闭会话或退出；其他进程仍能读取和重命名该会话，但不能在其中发消息。因此插件空闲时不占用任何会话：只在 Prism 发起的任务、历史读取和需要打开会话的切换动作期间打开会话，用完立即关闭，下次发送时再重新打开（实测 10 到 120 毫秒）。
 - 插件并发处理 Hub 的请求，等待任务结束期间仍能中断任务和处理审批。
 - kiro-cli 意外退出时，进行中的任务以失败结束，插件不重发未完成的消息。之后有请求需要 Kiro 时插件重新启动它，连续失败的间隔从 1 秒起倍增、最长 30 秒；连续 5 次失败后暂停自动重启，直到 Hub 下一次探测。插件退出（包括被强制结束）后，kiro-cli 也会在 10 秒内退出。
-- Kiro CLI 3.7.0 的 ACP 实测形状与设计决定见 [docs/CONTRACT.md](docs/CONTRACT.md)。
+- Hub 在开启远程访问时与每次操作前都会探测插件。kiro-cli 首次启动或重启正在进行时，探测最多等待 5 秒，等 Kiro CLI 就绪再返回；其他情况下立即返回。这样首次开启远程访问与 Hub 重启后的第一条消息不会因为“正在启动 Kiro CLI”而失败。
+- Kiro CLI 的 ACP 实测形状（3.7.0 探测，3.7.1 冒烟测试补充）与设计决定见 [docs/CONTRACT.md](docs/CONTRACT.md)。
 
 ## 前置条件
 
 使用插件：
 
 - Prism Hub 0.1.24 或更高（Manifest 的 `min_hub_version`），统一诊断依赖 Hub 0.1.24 的诊断协议。
-- 已安装并登录 Kiro CLI。安装方法见 [Kiro 官方安装文档](https://kiro.dev/docs/getting-started/installation/)，安装后在终端运行 `kiro-cli login` 完成登录；插件不会代为登录。开发与实测版本为 3.7.0，可用 `kiro-cli --version` 查看版本，用 `kiro-cli update` 升级。
-- 从源码本地安装时，本机还需要 Go：Hub 安装时会执行 `go build`。
+- 已安装并登录 Kiro CLI。安装方法见 [Kiro 官方安装文档](https://kiro.dev/docs/getting-started/installation/)，安装后在终端运行 `kiro-cli login` 完成登录；插件不会代为登录。ACP 契约在 3.7.0 上实测，冒烟测试使用 3.7.1；可用 `kiro-cli --version` 查看版本，用 `kiro-cli update` 升级。
+- 从源码本地安装时，本机还需要 Go，并且 Hub 进程的 `PATH` 中能找到 `go`：Hub 安装时会执行 `go build`。
 
 开发与验证：
 
@@ -80,9 +86,18 @@ kiro-cli acp --agent-engine=v3（插件启动并独占的后台进程，只有�
 
 ### 从源码本地安装
 
-1. 获取本仓库的源码。
-2. 在 Hub 的 Agents 区域点击“管理插件”，在安装地址输入框中填写仓库目录的本地路径（该输入框也接受 Git URL 与 .zip、.tar.gz 下载地址），然后点击“安装”。
-3. Hub 把目录复制到自己的插件目录。因为目录同时含 `go.mod` 与 `cmd/kiro-adapter/main.go`，Hub 会自行执行 `go build` 生成插件可执行文件，所以 Hub 需要能在 `PATH` 中找到 `go` 并下载 Go 依赖；无法访问默认的 Go 模块代理时，见“构建与单元测试”中的代理设置。修改源码后需要重新安装。
+Hub 安装时把所填目录整个复制到它的插件目录（默认为 `~/.prism/pluginbridge-plugins/kiro/versions/<版本>`），不排除任何文件，直接填写仓库目录会连 `.git` 一起复制。建议按下面的步骤从干净的导出安装，或使用发布包（见下一节）。
+
+1. 用 `git archive` 把已提交的源码导出到仓库之外的目录（`<导出目录>` 需已存在）：
+
+   ```bash
+   git archive --format=tar --prefix=prism-plugin-kiro/ -o <导出目录>/prism-plugin-kiro.tar HEAD
+   tar -xf <导出目录>/prism-plugin-kiro.tar -C <导出目录>
+   ```
+
+2. 在 Hub 的 Agents 区域点击“管理插件”，在安装地址输入框中填写 `<导出目录>/prism-plugin-kiro` 的本地路径（该输入框也接受 Git URL 与 .zip、.tar.gz 下载地址），然后点击“安装”。
+3. Hub 复制源码后，在复制出的目录中执行 `go build` 生成插件可执行文件（目录同时含 `go.mod` 与 `cmd/kiro-adapter/main.go`）。所以 Hub 进程的 `PATH` 中必须有 `go`，安装 Go 之后要重启 Hub 才能找到它；Hub 还需要能下载 Go 依赖，无法访问默认的 Go 模块代理时，见“构建与单元测试”中的代理设置。构建失败时 Hub 只显示 `build go plugin binary` 与退出状态，不显示 `go build` 的输出，可以在导出的目录中运行 `go build ./cmd/kiro-adapter` 查看原因。
+4. 修改源码后，先提交，再重新导出并安装。Windows 上，插件进程运行期间它的可执行文件被锁住，重装同一版本会失败；重装前先关闭 Kiro 的远程访问，或退出 Hub，让插件进程退出。
 
 ### 从 Prism Plugin Registry 安装
 
@@ -91,6 +106,10 @@ kiro-cli acp --agent-engine=v3（插件启动并独占的后台进程，只有�
 ### 开启远程访问
 
 要在 [Prism Panel](https://prism-panel.rokid.com) 与 Rokid 眼镜上使用 Kiro，需要在 Hub 中为 Kiro 开启远程访问：在 Kiro 的 Agent 卡片上选择“开启远程”，卡片显示“已开启远程”即可。开启远程访问会在 Prism Cloud 注册该插件；Hub 提示此账号的远程插件已达上限时，先关闭另一个插件的远程访问。
+
+- 安装后、开启远程访问之前，Hub 不会启动插件，也看不到 Kiro 会话：Hub 的插件目录、会话索引与反向同步只包含已开启远程访问的插件，插件进程在 Hub 第一次调用它时才启动。
+- 开启远程访问时，Hub 探测一次插件，插件不可用时开启失败。插件首次启动时会等待 Kiro CLI 就绪（最多 5 秒）再回答探测；如果仍提示正在启动 Kiro CLI，等几秒再开一次。
+- Agent 卡片上的“Runtime 可用”不代表 Kiro CLI 已就绪，见已知限制第 12 条。
 
 ## 配置（PRISM_KIRO_CLI）
 
@@ -121,7 +140,7 @@ Hub 0.1.24 的 Agent 卡片不展示 Kiro 的结构化诊断，Panel 只显示 K
 
 | 原因 | 处理方法 |
 | --- | --- |
-| 正在启动 Kiro CLI | 插件已在后台启动 kiro-cli，通常几秒内完成，稍候重试 |
+| 正在启动 Kiro CLI | 插件已在后台启动 kiro-cli，探测最多等待 5 秒，通常在这之前就绪。仍出现该提示时稍候重试；开启远程访问时出现该提示，等几秒再开一次 |
 | 未找到 Kiro CLI | 按 Kiro 官方安装文档安装，或按上文设置 `PRISM_KIRO_CLI` |
 | `PRISM_KIRO_CLI` 指向的位置无效 | 改为 kiro-cli 可执行文件的绝对路径 |
 | 需要登录 | 在终端运行 `kiro-cli login`，然后在 Prism 中重试。插件收到 Hub 的探测后才在后台确认登录状态，所以登录后的第一次重试可能仍提示需要登录，稍候再试一次 |
@@ -129,7 +148,19 @@ Hub 0.1.24 的 Agent 卡片不展示 Kiro 的结构化诊断，Panel 只显示 K
 | Kiro CLI 启动失败或 30 秒内没有完成初始化 | 确认 `kiro-cli` 能在终端中正常运行。连续 5 次启动失败后插件暂停自动重启，Hub 下一次探测时再试 |
 | 任务失败：“Kiro 账户本月用量已达上限，请升级套餐或下月再试” | 升级 Kiro 套餐或等下月额度恢复。额度用尽不影响 Kiro 在 Hub 中的可用状态 |
 
-插件的中文运行日志写到 stderr，由 Hub 记入它的服务日志，可用于进一步排查；日志已经脱敏。
+### 查看插件日志
+
+插件的中文运行日志写到 stderr，已经脱敏。Hub 把插件的 stderr 转到 Hub 自己的 stderr，但 Hub 0.1.24 桌面端只在设置了 `HOME` 环境变量时，才把 Hub 的输出写入 `~/.prism/logs/desktop-sidecar.log`，而且每次启动 Hub 都会覆盖这个文件。Windows 默认没有 `HOME`，这时插件日志不会保存。排查问题时，可以用以下两种方法查看插件日志：
+
+- **手动运行插件**：构建后在终端运行 `bin/prism-plugin-kiro`（Windows 上为 `.\bin\prism-plugin-kiro.exe`），输入下面这行并回车：
+
+  ```json
+  {"id":"1","method":"adapter.probe","params":{}}
+  ```
+
+  stdout 输出探测结果（含诊断），日志直接显示在终端。Kiro CLI 启动较慢时，第一次结果可能仍是“正在启动 Kiro CLI”，稍后再输入一次即可。关闭 stdin（Windows 上按 Ctrl+Z 后回车，macOS 与 Linux 上按 Ctrl+D）后插件退出。手动运行时插件使用终端的环境变量，与 Hub 传给插件的环境可能不同。
+
+- **用冒烟脚本**：`python conformance/real_smoke.py --only probe --output-dir <仓库之外的目录>` 只运行探测场景，不发送 prompt。插件的 stderr 保存在输出目录的 `plugin-stderr-<序号>.log` 中，运行其他场景时也一样。
 
 ## 开发与验证
 
@@ -221,7 +252,7 @@ python conformance/real_smoke.py --plugin <插件可执行文件> --output-dir <
 
 - 全部运行会发送 5 个 prompt，消耗 Kiro 账户额度。prompt 都很短，脚本开头会打印本次将发送的数量。
 - 只操作自己在一次性项目中创建的会话，结束时（包括失败与 Ctrl+C）删除这些会话与一次性项目目录。
-- `--plugin` 默认为 `bin/prism-plugin-kiro`（Windows 上带 `.exe`）；`--kiro-cli` 经 `PRISM_KIRO_CLI` 指定 kiro-cli。协议帧与日志写入 `--output-dir`，该目录必须在仓库之外，默认为系统临时目录下的 `prism-kiro-delivery/real-smoke-<时间戳>`。
+- `--plugin` 默认为 `bin/prism-plugin-kiro`（Windows 上带 `.exe`）；`--kiro-cli` 经 `PRISM_KIRO_CLI` 指定 kiro-cli。协议帧（`plugin-frames-<序号>.jsonl`）与插件 stderr（`plugin-stderr-<序号>.log`）写入 `--output-dir`，该目录必须在仓库之外，默认为系统临时目录下的 `prism-kiro-delivery/real-smoke-<时间戳>`。
 - 退出码：0 全部通过；1 有场景失败或清理未完成；2 参数错误；3 Kiro CLI 需要登录；4 Kiro 账户额度用尽。
 - macOS 与 Linux 上用 `python3` 运行。
 
@@ -293,9 +324,9 @@ Kiro CLI 升级后，可用 `go run ./conformance/acpprobe` 对真实 kiro-cli �
 
    规避方法：等当前任务结束后再发送，或先中断任务再发送；补充说明在任务结束后作为新消息发送。
 
-7. **Kiro CLI 3.7.0 没有推理强度选项。** 推理强度控件只在 Kiro 为会话公布该选项时出现，所以 Panel 上不显示推理强度。
+7. **推理强度只对部分模型提供。** Kiro 按模型公布推理强度选项。Kiro CLI 3.7.1 实测：会话模型为 claude-opus-5.5 时有 low、medium、high、xhigh、max 五档，为 auto 时没有；3.7.0 实测时，目录中的模型都没有推理强度。会话当前模型没有该选项时，Panel 不显示推理强度控件；草稿中的推理强度另有条件，见“使用说明”。
 
-   规避方法：无需处理。Kiro 公布推理强度选项后，会话详情与草稿中会自动出现该控件。
+   规避方法：需要调节推理强度时，先把会话模型切换为有推理强度的模型（例如 claude-opus-5.5），会话详情中随即出现该控件。
 
 8. **Kiro 默认 Autopilot，工具不经确认直接执行。** 此时 Kiro 不发出审批请求，Prism 中也就没有审批卡片。
 
@@ -313,13 +344,17 @@ Kiro CLI 升级后，可用 `go run ./conformance/acpprobe` 对真实 kiro-cli �
 
     规避方法：不希望自动升级时运行 `kiro-cli settings chat.enableAutoAgentUpgrade false`。说明见 Kiro 文档 [Upgrading agent configs](https://kiro.dev/docs/cli/v3/upgrade-agent/)。
 
-12. **Hub 0.1.24 的 Agent 卡片不展示 Kiro 的结构化诊断。** Hub 0.1.24 只为内置了定位规则的插件（codex、hermes、dsh、claudecode、openclaw、opencode）在 Agent 卡片上展示结构化诊断；对 Kiro，Panel 只显示是否可用以及原因。
+12. **Hub 0.1.24 的 Agent 卡片不展示 Kiro 的结构化诊断。** Hub 0.1.24 只为内置了定位规则的插件（codex、hermes、dsh、claudecode、openclaw、opencode）在 Agent 卡片上展示结构化诊断；对 Kiro，Panel 只显示是否可用以及原因。卡片上的“Runtime 可用”也不是 Hub 探测插件得来的，不代表 Kiro CLI 已就绪。
 
-    规避方法：按 Panel 显示的原因处理，见“常见问题”。插件仍按统一诊断协议上报完整诊断，供之后的 Hub 版本使用。
+    规避方法：按 Panel 显示的原因处理，见“常见问题”。要确认 Kiro CLI 是否就绪，开启远程访问后在 Panel 中查看 Kiro 是否可用，或按“查看插件日志”手动运行插件查看探测结果。插件仍按统一诊断协议上报完整诊断，供之后的 Hub 版本使用。
 
 13. **以管理员身份运行时，kiro-cli 会输出提权警告。** kiro-cli 把警告写到 stderr，插件把它转记到自己的日志中，不影响使用。
 
     规避方法：以普通权限运行 Hub；确实需要管理员权限时，可用 `kiro-cli settings app.warnOnElevatedPrivileges false` 隐藏该警告。
+
+14. **被中断的请求仍留在会话上下文中。** 中断只让 Kiro 停止当前任务，被中断的消息仍保存在会话中，下一轮回复可能先补答它，再回答新消息。冒烟测试中出现过一次：中断“逐条列出 1 到 400”之后发送新问题，模型先数完 1 到 400，才回答新问题。
+
+    规避方法：中断后不再需要原来的请求时，在新消息中说明忽略之前被中断的请求，或在 Prism 中新建会话。
 
 ## 许可证
 

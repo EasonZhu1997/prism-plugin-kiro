@@ -3,6 +3,7 @@
 本文记录 prism-plugin-kiro 与 `kiro-cli acp --agent-engine=v3` 之间的 ACP 线上形状，供 internal/kiro 与 Fake_ACP_Agent（conformance/fakeacp）实现时对照。每一项都标注来源：
 
 - **已实测**：conformance/acpprobe 对真实 kiro-cli 的记录。对应的脱敏夹具在 `conformance/fakeacp/testdata/`，文件名见各节末尾。
+- **冒烟实测（3.7.1）**：conformance/real_smoke.py 经插件驱动真实 kiro-cli 3.7.1 时观察到的结果。只有插件一侧的记录（PluginBridge 帧与插件日志），没有原始 ACP 帧，也没有对应的夹具。
 - **推测**：没有实测到。依据 [Kiro V3 ACP 迁移文档](https://kiro.dev/docs/cli/v3/acp-migration/)、[Kiro ACP 文档](https://kiro.dev/docs/cli/acp/)、ACP v1 规范，或 kiro-cli 3.7.0 安装目录中的代码（自带客户端 tui.js，以及 `kas/` 下内置引擎 @kiro/agent 的 acp-server.js）。依据引擎代码的写作“推测（源码）”。夹具在 `inferred.json`。
 
 运行时以 Initialize_Result 的公布为准：标准方法看 agentCapabilities，Kiro 扩展看 `agentCapabilities._meta.kiro.extensionMethods`（下称 Extension_Method_List）。
@@ -16,6 +17,8 @@
 | 客户端声明 | initialize 的 protocolVersion 为 1，clientCapabilities 为 `{}`，clientInfo 名称为 prism-plugin-kiro |
 | 日期 | 2026-11-29 |
 | 运行 | 第一轮：唯一的 prompt 因账户月度额度用尽被拒。补测：一次 `-no-prompt` 演练；正式探测 1 发送 3 个 prompt（approval、cancel、image）；正式探测 2 发送 2 个 prompt（reply、conflict，用户另行授权）。每轮都启动多个 kiro-cli 进程，结论互相一致 |
+| 3.7.1 的观察 | 2026-11-30，本机 kiro-cli 自动更新到 3.7.1（`kiro-cli --version` 输出 `kiro-cli 3.7.1`）。没有重新运行探针，夹具仍是 3.7.0 的记录。冒烟测试覆盖的场景都通过（图片场景的判定方法改过一次，见“session/cancel”），另观察到：推理强度按模型出现（见“session/new”与“session/set_config_option”），模型目录从 8 个增加到 22 个，被中断的请求留在会话上下文中 |
+| Hub 安装验证 | Prism Hub 0.1.24 桌面端，Windows x64：以本地路径安装插件并开启远程访问，结论见“后续决定”的 D12 |
 
 重新运行（需要额度）：
 
@@ -141,15 +144,17 @@ configOptions 的实测内容：
 | id | category | 默认值 | 取值 |
 | --- | --- | --- | --- |
 | mode | mode | vibe | vibe（名称为 Default）、spec、quick-spec、bug-fix、plan、autonomous、semantic_reviewer |
-| model | model | auto | auto、claude-sonnet-4.5、claude-haiku-4.5、deepseek-3.2、minimax-m2.5、minimax-m2.1、glm-5、qwen3-coder-next |
+| model | model | auto | 3.7.0 为 8 个：auto、claude-sonnet-4.5、claude-haiku-4.5、deepseek-3.2、minimax-m2.5、minimax-m2.1、glm-5、qwen3-coder-next。3.7.1（冒烟实测）为 22 个，另有 claude-opus-5.5、claude-sonnet-5.5、claude-haiku-5.5、gpt-5.6-sol、gpt-5.6-terra、gpt-5.6-luna、grok-4.7、claude-opus-5、claude-sonnet-5、claude-opus-4.8、claude-opus-4.7、claude-opus-4.6、claude-sonnet-4.6 与 claude-opus-4.5 |
+| effortLevel | 未记录 | claude-opus-5.5 下为 medium | low、medium、high、xhigh、max。只在当前模型支持推理强度时出现（3.7.1 冒烟实测，见下文）；3.7.0 没有 |
 | memoryReflection | — | off | on、off |
 | autopilot | — | on | on（Autopilot：工具无需确认即执行）、off（Supervised：修改文件前请求审批） |
 | sessionToolsMessaging | — | off | on、off |
 | contentCollection | — | enabled | enabled、disabled |
 
-- 模型选项的 `_meta.kiro` 有 hasEffort、thinkingToggleable、rateMultiplier 与 rateUnit（Credit）。本账号所有模型的 hasEffort 都是 false，**没有 configId 为 effortLevel 的配置项**。
+- 模型选项的 `_meta.kiro` 有 hasEffort、thinkingToggleable、rateMultiplier 与 rateUnit（Credit）。3.7.0 实测：本账号所有模型的 hasEffort 都是 false，没有 configId 为 effortLevel 的配置项。
+- **推理强度按模型出现（3.7.1 冒烟实测）**：configId 为 effortLevel 的配置项只在会话当前模型支持推理强度时出现在 configOptions 中。会话的 model 为 auto 时没有该项；用 session/set_config_option 把 model 切到 claude-opus-5.5 后出现，取值为 low、medium、high、xhigh、max，当前值为 medium；切回 auto 后消失。插件只看每次收到的完整 configOptions 中有没有 effortLevel，不看 hasEffort（3.7.1 中 hasEffort 的取值没有记录）。
 - modes 与 mode 配置项列出同一组模式。模式来自 agent 资源（`resource.resourceType` 为 agent），会随内置与用户的 agent 变化，不能写死。
-- `_meta.kiro.modeId` 与 `_meta.kiro.modelId` 被接受：会话 B 的 currentModeId 与 model 的 currentValue 就是请求的值。effortLevel 没有公布，无法测试。
+- `_meta.kiro.modeId` 与 `_meta.kiro.modelId` 被接受：会话 B 的 currentModeId 与 model 的 currentValue 就是请求的值。`_meta.kiro.effortLevel` 没有测试；插件不传它，草稿中选择的推理强度在 session/new 之后用 session/set_config_option 应用（见“后续决定”的 D11）。
 - 返回后 3 秒内依次收到 config_option_update、session_info_update（kind 为 context_usage）与 available_commands_update，以及一批 `_kiro/*` 通知（见“其他通知”）。
 - 把会话 A 的 autopilot 改为 off 不影响新会话的默认值：随后新建的会话 B 仍为 on。
 - 新建会话的进程同时取得该会话的占用（见“会话占用”）。
@@ -160,7 +165,7 @@ configOptions 的实测内容：
 
 请求为 `{"sessionId","configId","value"}`，约 6 毫秒返回。响应为 `{"configOptions":[...]}`（完整列表），随后推送一条 config_option_update（同样是完整列表）。实测：会话 A 的 autopilot 从 on 改为 off，之后 agent 执行 shell 命令前发出 session/request_permission；会话 B 的 model 从 claude-sonnet-4.5 改为 auto。
 
-推理强度（configId 为 effortLevel）没有公布，未测试。
+推理强度（3.7.1 冒烟实测）：会话模型为 claude-opus-5.5 时，configId 为 effortLevel 的 set_config_option 依次切到 low 与 medium 都成功，插件刷新后的详情显示新值。切换 model 会改变 configOptions 的组成：切到 claude-opus-5.5 后列表中出现 effortLevel，切回 auto 后消失。因此插件按每次响应与 config_option_update 中的完整列表刷新 Option_Catalog。3.7.0 没有 effortLevel，夹具中没有这些交换。
 
 夹具：`session_set_config_option.json`。
 
@@ -256,6 +261,8 @@ kiro-cli 发给客户端的入站请求（占位值）：
 ## session/cancel（已实测）
 
 通知，params 为 `{"sessionId"}`，没有响应。写出后 21 毫秒内对应的 session/prompt 以 `{"stopReason":"cancelled"}` 返回；在这之前到达 turn_completion（status 为 aborted，promptTurnSummaries 为空）与 turn_end（stopReason 为 cancelled）。cancel 之后没有再收到回复片段。
+
+**被中断的请求留在上下文中（3.7.1 冒烟实测）**：cancel 只结束当前 Turn，被中断的用户消息仍在会话上下文中，下一轮回复可能先补答它。冒烟测试中出现过一次：中断“逐条列出 1 到 400”的 Turn 之后，在同一会话发送带图片的新问题，模型先数完 1 到 400，才回答图片的颜色。run.completed 的 summary 只有回复的前 600 个字符，所以冒烟的图片场景改为按历史流中该 Turn 的完整回复判断。插件不改写会话上下文，这一行为写入 README 的已知限制。
 
 夹具：`session_prompt_cancelled.json`（含 session/cancel 通知）。
 
@@ -368,7 +375,7 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 | 2 | session/load 遇到 Session_Lease 冲突时返回 session_in_use（R9.4、R17.8） | load 从不冲突；冲突在 session/prompt 时以 SessionHeldElsewhereError 返回，不调用模型 | 按 `data.errorType` 把该错误映射为 session_in_use，中文提示先在其他 Kiro 客户端关闭该会话；R9.4 的触发点改为 prompt；历史流读取不会遇到冲突，R17.8 的 retryable 分支不会触发 | 已决定（D1）：prompt 返回 SessionHeldElsewhereError 时映射为 session_in_use，提示持有方名称（不含 pid），并关闭插件一侧的会话；R17.8 保留为防御代码 |
 | 3 | 释放占用的方法未知；插件加载过的会话是否一直被占用待确认 | 插件新建或加载的会话由插件进程持有，直到 session/close 或进程退出；期间其他 kiro-cli 进程不能在其中发 prompt | 插件发起的 Turn 结束后对该会话调用 session/close（需要时再加载）；只为读取而加载的会话读完立即关闭；adapter.close 时关闭全部会话。关闭时机（立即关闭，还是空闲一段时间后关闭）需决定；Kiro IDE 是否受同一套租约约束未测 | 已决定（D2）：插件空闲时不持有占用，Turn 结束、读取或动作完成后立即 session/close，每次 send 按需重新加载 |
 | 4 | 忙会话通过 `_session/steer` 投递 | `_session/steer` 未公布 | 忙会话的 send 一律返回 session_busy；resolveApproval 的 Input 不能投递（R16.6 不会触发） | 已决定（D10）：忙会话的 send 返回 session_busy；审批的补充说明不发送，仍按所选动作回复并记录中文日志 |
-| 5 | 推理强度经 configId 为 effortLevel 的配置项切换 | 没有 effortLevel 配置项，所有模型 hasEffort 为 false | 代码按 Option_Catalog 省略相关控件；Manifest 中 runtime_controls.native.reasoning 是否仍声明为 stable | 已决定（D3）：保留 reasoning: stable，只有存在 effortLevel 配置项时才给出推理强度选项与 reasoning.switch |
+| 5 | 推理强度经 configId 为 effortLevel 的配置项切换 | 3.7.0：没有 effortLevel 配置项，所有模型 hasEffort 为 false。3.7.1（冒烟）：effortLevel 按模型出现 | 代码按 Option_Catalog 省略相关控件；Manifest 中 runtime_controls.native.reasoning 是否仍声明为 stable | 已决定（D3）：保留 reasoning: stable，只有存在 effortLevel 配置项时才给出推理强度选项与 reasoning.switch；草稿的推理强度见“后续决定”的 D11 |
 | 6 | `_kiro/configuration/getState` 可刷新 Option_Catalog | 只有内存、模型回退、workflow 等设置与资源 | Option_Catalog 只来自 session/new、session/load 与 config_option_update；没有任何会话时草稿没有可用的目录 | 已决定：Option_Catalog 只来自 session/new、session/load 与 config_option_update，没有任何会话时草稿控件省略，插件不调用 getState |
 | 7 | 模式变化经 current_mode_update 通知 | 只有 config_option_update（mode 配置项） | Option_Catalog 同时读取 modes 与 category 为 mode 的配置项 | 已决定：模式目录同时读取 modes 与 category 为 mode 的配置项，不写死模式列表 |
 | 8 | Vibe/Spec 两态，Spec 对应 quick-spec | 模式有 vibe、spec、quick-spec、bug-fix、plan、autonomous 及 agent 资源提供的模式 | 例如当前模式属于 spec 或 quick-spec 时 plan_mode.enabled 为 true，plan.set 为 true 时切到 quick-spec、为 false 时切到 vibe；其他模式如何显示另定 | 已决定（D4）：spec 或 quick-spec 时计划模式开启，其他模式为关闭；plan.set(true) 切到 quick-spec（没有时用 spec），plan.set(false) 切到 vibe |
@@ -389,7 +396,7 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 
 - **D1 会话占用冲突（#2）**：冲突发生在 session/prompt，按 `data.errorType` 为 SessionHeldElsewhereError（-32000）识别，映射为 session_in_use。中文提示为“该会话正由其他 Kiro 客户端（<持有方 clientInfo 名称>）打开，请先在那边关闭该会话，或在 Prism 中新建会话”，不展示 pid。被拒后插件对该会话调用 session/close，关闭自己一侧的句柄。需求中会话占用冲突的触发点改为 prompt；历史流的 retryable 分支保留为防御代码（实测历史读取不会冲突）。
 - **D2 释放占用（#3）**：插件空闲时从不持有占用。插件发起的 Turn 结束后（prompt 响应或错误到达、终态事件已推送、待处理审批已以 cancelled 收敛）立即 session/close；只为读取而加载的会话（历史流、verifyVisibility、需要加载才能执行的切换动作）用完立即关闭；新建的会话（startSessionWithMessage、草稿启动）在首个 Turn 结束后关闭；adapter.close 关闭全部会话。每次 send 按需重新加载（实测 10–120 ms）。插件有 Active_Turn 的会话不因读取而关闭。README 的已知限制写明：Prism 发起的任务进行中，Kiro IDE 与 Kiro CLI 不能在该会话发消息；会话在其他 Kiro 客户端打开时 Prism 返回 session_in_use；Kiro IDE 是否使用同一套占用机制未测。
-- **D3 推理强度（#5）**：Manifest 保留 `runtime_controls.native.reasoning: stable`。Hub 对 stable 种类原样透传插件给出的 current_reasoning 与 reasoning_options；只有 Option_Catalog 中有 effortLevel 配置项时，插件才给出这些选项与 reasoning.switch，否则省略，Panel 不显示可选项。
+- **D3 推理强度（#5）**：Manifest 保留 `runtime_controls.native.reasoning: stable`。Hub 对 stable 种类原样透传插件给出的 current_reasoning 与 reasoning_options；只有 Option_Catalog 中有 effortLevel 配置项时，插件才给出这些选项与 reasoning.switch，否则省略，Panel 不显示可选项。3.7.1 起 effortLevel 按模型出现，草稿的处理见“后续决定”的 D11。
 - **D4 模式映射（#8）**：当前模式为 spec 或 quick-spec 时 plan_mode.enabled 为 true，为其他模式（plan、bug-fix、autonomous 或 agent 资源提供的模式）时为 false。plan.set(enabled=true) 切到 quick-spec，会话未公布 quick-spec 时用 spec，两者都没有则不提供 plan_mode；plan.set(enabled=false) 切到 vibe，未公布 vibe 时不提供该动作。当前为其他模式时，plan.set(true) 同样切到 quick-spec。草稿控件按同一规则映射。模式目录同时读取 modes 与 category 为 mode 的配置项（#7），不写死模式列表。
 - **D5 Active 判定（#9）**：listSessions 中 Active 仅在插件对该会话有 Active_Turn，或 session/list 的 status 为 in_progress、waiting_on_user 时为 true。status 只反映本进程，无法知道其他客户端是否正在运行，这一点写入已知限制。
 - **D6 -32000 错误（#10）**：按 `data.errorType`（没有 data 时按 message）区分。UsageLimitReachedError 映射为 run.failed，中文说明“Kiro 账户本月用量已达上限，请升级套餐或下月再试”，不进诊断（诊断保持 ready）。SignInRequiredError 与令牌无效映射为诊断 needs_configuration，detail 提示在终端运行 `kiro-cli login`，对应操作返回中文错误。SessionHeldElsewhereError 见 D1。
@@ -399,6 +406,20 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 - **D10 steer 未公布（#4）**：忙会话的 send 一律返回 session_busy。resolveApproval 带非空 Input 而 steer 未公布时，仍按所选动作回复审批，并记录中文日志“Kiro 不支持在任务进行中追加消息，补充说明未发送，请在任务结束后再发送”。SDK 的 resolveApproval 只返回错误，Hub 也不读取响应载荷，因此无法在返回结果中说明。
 
 其余各项按表中建议实现：#1 actual_version 取 `kiro-cli --version` 的输出（找到程序后执行一次并缓存）；#6 Option_Catalog 只来自 session/new、session/load 与 config_option_update，没有任何会话时草稿控件省略；#7 见 D4；#12 内容字段名为 prompt；#13 会话 ID 原样传递；#16、#18 见 D8；#17 interaction_resolved 可用于确认 approval.resolve，但不依赖它。
+
+## 后续决定
+
+检查点 6 之后，真实冒烟测试（kiro-cli 3.7.1）与 Hub 0.1.24 的本地安装验证又带来两项决定，需求、设计与任务已据此修改。
+
+- **D11 草稿的推理强度**（依据：冒烟测试。3.7.1 按模型公布 effortLevel，插件只知道最近一次 Option_Catalog 中当前模型的推理强度取值；`_meta.kiro.effortLevel` 没有测试）：
+  - 草稿的有效模型是用户在草稿中明确选择的模型；没有选择时，取最近一次目录的当前模型。
+  - 只有当有效模型等于最近一次目录的当前模型，并且这份目录有 effortLevel 时，草稿才提供推理强度选项与 reasoning.switch。
+  - 草稿的模型换成另一个模型时，清除已选的推理强度；新的有效模型不等于最近一次目录的当前模型时，同时省略该控件。
+  - session/new 的 `_meta.kiro` 只传 modeId 与 modelId，不传 effortLevel。
+  - 新建会话后、首个 prompt 之前，如果新会话的 configOptions 有 effortLevel 且所选取值在其中，就用 session/set_config_option（configId 为 effortLevel）应用；新会话不支持该取值或调用失败时不应用，记录一条中文警告，照常发送首条消息。
+- **D12 冷启动 probe**（依据：Hub 0.1.24 安装验证。Hub 开启远程访问时只 probe 一次，超时 15 秒，插件不可用时开启失败；Hub 在每次操作前也会 probe。probe 不等待的话，首次开启远程访问与 Hub 重启后的第一条消息都会因诊断仍是 connecting 而失败）：
+  - 首次启动或重启正在进行时（还没收到 Initialize_Result，或确认连接的 session/list 还没完成），probe 最多等待 5 秒，等诊断离开 connecting 再返回。实测 initialize 在 0.9 到 2.6 秒内返回（3.7.1 冒烟中约 1.2 秒），通常能在 5 秒内就绪。
+  - 诊断已是 ready、硬失败（例如未找到 kiro-cli）与退避等待期间，照旧立即返回；probe 的总上限仍为 10 秒。
 
 ## 夹具清单与格式
 
