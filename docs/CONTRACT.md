@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| Kiro CLI | 3.7.0（`kiro-cli --version` 输出 `kiro-cli 3.7.0`），Windows x64，以管理员身份运行，已用 IAM Identity Center 登录 |
+| Kiro CLI | 3.7.0（`kiro-cli --version` 输出 `kiro-cli 3.7.0`），Windows x64，以管理员身份运行，已登录 |
 | 启动命令 | `kiro-cli acp --agent-engine=v3`，进程工作目录为探针新建的一次性项目目录 |
 | 客户端声明 | initialize 的 protocolVersion 为 1，clientCapabilities 为 `{}`，clientInfo 名称为 prism-plugin-kiro |
 | 日期 | 2026-11-29 |
