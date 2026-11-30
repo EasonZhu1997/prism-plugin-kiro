@@ -263,7 +263,7 @@ func TestSubscribeInfoHintMetadataMatchesList(t *testing.T) {
 		t.Fatal(err)
 	}
 	sc := harnessSessionScenario(sess)
-	sc.Sessions[0].Mode, sc.Sessions[0].Status = "spec", "waiting_on_user" // 其他 Kiro 客户端留下的等待
+	sc.Sessions[0].Mode, sc.Sessions[0].Status = "spec", "waiting_on_user" // Kiro 报告 waiting_on_user，插件没有记录待处理的审批
 	// 审批请求之后停在闸门处（Fake 不等待回复），打开闸门后 Turn 结束，审批仍未回复，由 Turn 结束时以 cancelled 收敛。
 	sc.Prompt.Rules = []fakeacp.PromptRule{{SessionID: sess, Turn: fakeacp.TurnSpec{Steps: []fakeacp.Step{
 		{Type: fakeacp.StepRequest, Method: kiro.MethodRequestPermission, Params: params},

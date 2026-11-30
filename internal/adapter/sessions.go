@@ -251,10 +251,12 @@ func sessionsStatusActive(status string) bool {
 //   - 否则有 Active_Turn，或 status 为 in_progress、waiting_on_user：running；
 //   - 其余情况返回空串，调用方不设该键，Hub 显示为空闲。
 //
-// Kiro 的 waiting_on_user 可能来自其他 Kiro 客户端（例如 Kiro IDE 中等待用户确认的会话），Prism 无法处理那边的等待，因此
-// 只显示为运行中；只有插件自己的待处理审批才显示为待审批。Hub 0.1.24 的会话目录只认 Metadata 的 status（其次
-// task_status）：waiting_approval 显示为待审批，running 与 waiting 为运行中，其余为空闲（internal/bridge/
-// conversation_index.go 的 conversationStatusFromHint 与 normalizeConversationIndexStatus）。
+// waiting_approval 只按插件记录的待处理审批给出：Prism 只能回复这些审批（resolveApproval）。session/list 的 status 只反映
+// 插件自己的 kiro-cli 进程（docs/CONTRACT.md 的 session/list 一节），waiting_on_user 表示该进程有审批在等待回复；插件此刻
+// 没有记录待处理的审批时（例如审批刚回复或刚收敛，session/list 还没有反映），Prism 没有可以回复的审批，因此只显示为运行中，
+// 与 Active 的判定（设计 D5）一致。Hub 0.1.24 的会话目录只认 Metadata 的 status（其次 task_status）：waiting_approval
+// 显示为待审批，running 与 waiting 为运行中，其余为空闲（internal/bridge/conversation_index.go 的
+// conversationStatusFromHint 与 normalizeConversationIndexStatus）。
 func sessionsHintStatus(status string, pluginTurn, pluginApproval bool) string {
 	switch {
 	case pluginApproval:

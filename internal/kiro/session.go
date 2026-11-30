@@ -111,7 +111,7 @@ type SessionManagerConfig struct {
 // 调用 SessionManager 的方法，但应尽快返回（同一会话的后续事件要等它返回），并且不得等待同一会话的 Turn.Done
 // （Turn 的收尾也在这个 goroutine 中进行）。回调中的 panic 被恢复并记录日志。
 type SessionHooks struct {
-	// Update 收到每条实时 session/update（不含回放，需求 13.5）：进度事件、session.updated 与历史流的实时部分。
+	// Update 收到每条实时 session/update（不含回放，需求 13.5）：进度事件、目录变化事件与历史流的实时部分。
 	Update func(LiveUpdate)
 	// TurnEnded 在插件发起的 Turn 结束时调用一次，参数与 Turn.Record() 相同（需求 13.10、14.1）：适配器据此推送与
 	// waitForRun 返回值相同的终态事件。在 Prompt_Acknowledgement 之前以错误结束、错误已由 Prompt 返回给调用方的
@@ -124,8 +124,9 @@ type SessionHooks struct {
 	// 中另外推送。
 	ApprovalSettled func(ApprovalSettlement)
 	// CatalogChanged 在 session/load 返回后、该会话的当前选择或 Option_Catalog 与加载前不同（包括加载前从未得到过
-	// 目录）时调用（需求 13.11）：适配器据此推送带 detail_snapshot 的 session.updated。实时的 config_option_update
-	// 与 current_mode_update 经 Update 送达，LiveUpdate.CatalogChanged 说明它是否改变了目录。
+	// 目录）时调用（需求 13.11）：适配器据此推送带 detail_snapshot 的事件（没有已受理的插件 Turn 时为 session.info，
+	// 设计决定 D13）。实时的 config_option_update 与 current_mode_update 经 Update 送达，LiveUpdate.CatalogChanged
+	// 说明它是否改变了目录。
 	CatalogChanged func(CatalogChange)
 }
 

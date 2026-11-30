@@ -168,7 +168,7 @@ func TestSessionsListConformance(t *testing.T) {
 		wantMeta := map[string]string{"agent_mode": spec.Mode, "source": "local"}
 		switch spec.Status {
 		case "in_progress", "waiting_on_user":
-			// waiting_on_user 可能来自其他 Kiro 客户端，Prism 处理不了那边的等待，只显示为运行中（设计决定 D13）。
+			// 插件没有记录待处理的审批，Prism 没有可以回复的审批：waiting_on_user 只显示为运行中（设计决定 D13）。
 			wantMeta["status"] = "running"
 		}
 		if !maps.Equal(hint.Metadata, wantMeta) {

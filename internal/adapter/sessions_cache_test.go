@@ -356,8 +356,8 @@ func TestSessionsHintMapping(t *testing.T) {
 }
 
 // 覆盖：需求 8.4、16.3（会话列表与 session_hint 的 Metadata.status 的取值，设计决定 D13：插件有待处理的审批时为
-// waiting_approval；否则插件有 Active_Turn，或 status 为 in_progress、waiting_on_user 时为 running（Kiro 的 waiting_on_user
-// 可能来自其他 Kiro 客户端，Prism 处理不了那边的等待，不显示为待审批）；其余为空、不设该键。status 按原值比较；取值都是
+// waiting_approval；否则插件有 Active_Turn，或 status 为 in_progress、waiting_on_user 时为 running（插件没有记录待处理的
+// 审批时 Prism 没有可以回复的审批，waiting_on_user 不显示为待审批）；其余为空、不设该键。status 按原值比较；取值都是
 // Hub 归一后保持不变的写法）
 func TestSessionsHintStatus(t *testing.T) {
 	for _, c := range []struct {
