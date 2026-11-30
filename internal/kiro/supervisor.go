@@ -188,8 +188,8 @@ type ProcessExit struct {
 	At time.Time
 }
 
-// Supervisor 独占并监管 Kiro_ACP_Process，实现 ConnProvider 与 CallObserver，供 ACPClient 使用；Probe 与 Report
-// 供 adapter.probe 使用。并发安全。用法：
+// Supervisor 独占并监管 Kiro_ACP_Process，实现 ConnProvider 与 CallObserver，供 ACPClient 使用；Probe、Report 与
+// StartInProgress 供 adapter.probe 使用。并发安全。用法：
 //
 //	sup := kiro.NewSupervisor(kiro.SupervisorConfig{Locator: loc, ClientVersion: "0.1.0", Logger: log})
 //	client := kiro.NewACPClient(sup, kiro.ClientOptions{Logger: log})
@@ -467,6 +467,19 @@ func (s *Supervisor) Probe() DiagnosticReport {
 	in := s.inputLocked()
 	s.mu.Unlock()
 	return Diagnose(in, s.red)
+}
+
+// StartInProgress 报告是否有首次启动或进程退出后的重启正在进行：已经开始的启动（等待上一个进程完成退出处理、定位
+// kiro-cli、启动进程或等待 Initialize_Result）还没有结束，且此前没有连续启动失败。启动失败之后的重试要先等待退避间隔
+// （需求 4.9），不算在内；没有进行中的启动（包括已初始化、已停止自动重启、未找到 kiro-cli）与 Supervisor 关闭之后都为
+// false。只读，不触发任何动作。
+//
+// adapter.probe 用它区分诊断相同的两种情形（D12）：冷启动时 Probe 刚开始启动、kiro-cli 进程还没有启动，与启动失败后的
+// 退避等待，两者的诊断都是 connecting 且 facts.running 为 false；前者 probe 等待进程就绪，后者立即返回。
+func (s *Supervisor) StartInProgress() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && s.attempt != nil && s.din.StartFailures == 0
 }
 
 // OnExit 注册进程退出的回调，返回取消注册的函数。每个 Kiro_ACP_Process 退出后（包括启动失败与 Close 结束的进程），

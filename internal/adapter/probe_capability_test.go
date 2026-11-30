@@ -2,8 +2,8 @@ package adapter
 
 // 本文件测试 probe.go 的 adapter.probe 与 adapter.discover（任务 17.2）：能力声明与 pluginbridge-plugin.yaml、package.json
 // 一致，诊断快照原样上报（未安装、启动中、需要登录、ready），以真实 kiro.Supervisor 为 Prober 时未安装也成功返回并每次
-// 重新查找，Prober 阻塞时 10 秒的上限，以及 discover 的 Verified 规则。adapter.close 的测试在 probe_close_test.go。
-// 测试辅助以 probeTest 开头。
+// 重新查找，Prober 阻塞时 10 秒的上限，以及 discover 的 Verified 规则。adapter.close 的测试在 probe_close_test.go，冷启动
+// 等待（D12）的测试在 probe_coldstart_test.go。测试辅助以 probeTest 开头。
 
 import (
 	"context"
@@ -159,6 +159,7 @@ type probeTestDeps struct {
 	prober       Prober
 	clock        kiro.Clock // nil 时为真实时钟
 	closeProcess func() error
+	config       func(*Config) // 不为 nil 时在 New 之前修改 Config，例如冷启动等待的期限
 }
 
 // probeTestAdapter 按 d 构造 Adapter（组装方式与入口相同：ACPClient 与 SessionManager 建在同一个 ConnProvider 上），
@@ -176,7 +177,7 @@ func probeTestAdapter(t *testing.T, d probeTestDeps) (*Adapter, *harnessLogBuf) 
 	logger := redact.NewLogger(logs, red)
 	client := kiro.NewACPClient(d.provider, kiro.ClientOptions{Logger: logger})
 	sm := kiro.NewSessionManager(kiro.SessionManagerConfig{Client: client, Logger: logger, Now: d.clock.Now})
-	a := New(Config{
+	cfg := Config{
 		Client:       client,
 		Sessions:     sm,
 		Prober:       d.prober,
@@ -184,7 +185,11 @@ func probeTestAdapter(t *testing.T, d probeTestDeps) (*Adapter, *harnessLogBuf) 
 		Clock:        d.clock,
 		Logger:       logger,
 		Redactor:     red,
-	})
+	}
+	if d.config != nil {
+		d.config(&cfg)
+	}
+	a := New(cfg)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), harnessTimeout)
 		defer cancel()
@@ -291,7 +296,8 @@ func TestProbeCapabilitiesMatchManifest(t *testing.T) {
 	if m.ID != PluginID || m.IntegrationMode != string(pluginbridge.IntegrationModeProtocolNative) {
 		t.Fatalf("Manifest 的 id 与 integration_mode 应为 kiro 与 protocol-native，实际为 %q、%q", m.ID, m.IntegrationMode)
 	}
-	h := harnessNew(t, nil, harnessNotStarted())
+	// 启动中的快照会让 probe 等待 Kiro CLI 就绪（D12），这里把等待缩短到 1 毫秒。
+	h := harnessNew(t, nil, harnessNotStarted(), harnessConfig(func(c *Config) { c.ProbeColdStartWait = time.Millisecond }))
 	reports := map[string]kiro.DiagnosticReport{
 		"ready": harnessReadyReport(),
 		"未安装":   harnessReport(kiro.DiagnosticInput{LocateErr: &kiro.LocateError{Code: kiro.LocateProgramNotFound}}),
@@ -347,38 +353,52 @@ func TestProbeVersionMatchesManifestAndPackage(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 7.1、7.2、7.3、7.6、7.7、7.8、7.9、7.11（probe 每次读一次诊断快照并原样上报：ready 时 Available 为 true；
-// 未安装、覆盖变量无效、启动中与需要登录时仍成功返回，Available 为 false、UnavailableReason 等于 summary；probe 不启动也
-// 不等待 Kiro CLI，不发 ACP 请求）
+// 覆盖：需求 7.1、7.2、7.3、7.6、7.7、7.8、7.9、7.11，D12（probe 原样上报诊断快照：ready 时 Available 为 true；未安装、
+// 覆盖变量无效、启动失败后重试与需要登录时立即返回，只读一次快照；启动中与等待确认连接时先等待 Kiro CLI 就绪，期限内
+// 没有就绪则在期限处再读一次快照后返回 connecting；都成功返回，Available 为 false 时 UnavailableReason 等于 summary；
+// probe 不自己启动 Kiro CLI，不发 ACP 请求。装置的假 Prober 没有实现 StartInProgress，进程不在运行的 connecting 快照
+// 按退避处理）
 func TestProbeDiagnosticSnapshot(t *testing.T) {
-	h := harnessNew(t, nil, harnessNotStarted())
+	// 冷启动等待缩短到 50 毫秒（默认 5 秒），等待的细节见 probe_coldstart_test.go。
+	const wait = 50 * time.Millisecond
+	h := harnessNew(t, nil, harnessNotStarted(), harnessConfig(func(c *Config) { c.ProbeColdStartWait = wait }))
 	allCaps := kiro.RequiredCapabilities{LoadSession: true, SessionList: true, SessionClose: true}
 	cases := []struct {
 		name        string
 		report      kiro.DiagnosticReport
 		state, code string
+		waits       bool // 快照处在启动阶段，probe 应先等待
 	}{
-		{"ready", harnessReadyReport(), kiro.DiagStateReady, kiro.DiagCodeReady},
+		{"ready", harnessReadyReport(), kiro.DiagStateReady, kiro.DiagCodeReady, false},
 		{"未安装", harnessReport(kiro.DiagnosticInput{LocateErr: &kiro.LocateError{Code: kiro.LocateProgramNotFound}}),
-			kiro.DiagStateNotInstalled, kiro.DiagCodeProgramNotFound},
+			kiro.DiagStateNotInstalled, kiro.DiagCodeProgramNotFound, false},
 		{"覆盖变量无效", harnessReport(kiro.DiagnosticInput{LocateErr: &kiro.LocateError{Code: kiro.LocateLocationInvalid}}),
-			kiro.DiagStateNotInstalled, kiro.DiagCodeLocationInvalid},
+			kiro.DiagStateNotInstalled, kiro.DiagCodeLocationInvalid, false},
 		{"启动中", harnessReport(kiro.DiagnosticInput{Version: harnessKiroVersion, Phase: kiro.ProcessStarting}),
-			kiro.DiagStateConnecting, kiro.DiagCodeRuntimeConnecting},
+			kiro.DiagStateConnecting, kiro.DiagCodeRuntimeConnecting, true},
+		{"等待确认连接", harnessReport(kiro.DiagnosticInput{Version: harnessKiroVersion, Phase: kiro.ProcessInitialized,
+			Capabilities: allCaps}), kiro.DiagStateConnecting, kiro.DiagCodeRuntimeConnecting, true},
+		{"启动失败后重试", harnessReport(kiro.DiagnosticInput{Version: harnessKiroVersion, StartFailures: 1,
+			LastStartFailure: kiro.StartFailureExited}), kiro.DiagStateConnecting, kiro.DiagCodeRuntimeConnecting, false},
 		{"需要登录", harnessReport(kiro.DiagnosticInput{Version: harnessKiroVersion, Phase: kiro.ProcessInitialized,
-			Capabilities: allCaps, AuthRequired: true}), kiro.DiagStateNeedsConfiguration, kiro.DiagCodeAuthRequired},
+			Capabilities: allCaps, AuthRequired: true}), kiro.DiagStateNeedsConfiguration, kiro.DiagCodeAuthRequired, false},
 	}
 	mark := h.mark()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h.prober.set(c.report)
 			before := h.prober.count()
+			start := time.Now()
 			capability, err := h.a.Probe(h.reqCtx())
+			elapsed := time.Since(start)
 			if err != nil {
 				t.Fatalf("probe 应总是成功响应（需求 7.11），实际返回错误：%v", err)
 			}
-			if n := h.prober.count() - before; n != 1 {
-				t.Errorf("每次 probe 应读取一次诊断快照，实际 %d 次", n)
+			switch n := h.prober.count() - before; {
+			case c.waits && (n < 2 || elapsed < wait):
+				t.Errorf("启动中的快照应让 probe 等待 %v（D12），并在期限处再读一次快照，实际读了 %d 次、耗时 %v", wait, n, elapsed)
+			case !c.waits && n != 1:
+				t.Errorf("不处在启动阶段时 probe 应只读一次诊断快照并立即返回，实际 %d 次", n)
 			}
 			d := capability.Diagnostics
 			if d == nil || d.State != c.state || d.Code != c.code {
@@ -400,7 +420,7 @@ func TestProbeDiagnosticSnapshot(t *testing.T) {
 		t.Errorf("probe 不应自己启动 Kiro CLI（启动由 Prober 在后台完成），Fake 收到了 %d 次 initialize", n)
 	}
 	if _, ok := h.client.Initialized(); ok {
-		t.Error("probe 不应等待 Kiro CLI 完成初始化")
+		t.Error("probe 只读取 Prober 的诊断快照，不应经 ACP 客户端启动或初始化 Kiro CLI")
 	}
 }
 

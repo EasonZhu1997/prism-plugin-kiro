@@ -51,6 +51,9 @@ const (
 	DefaultPollInterval = 25 * time.Second
 	// DefaultProbeTimeout 是 adapter.probe 的上限（需求 7.1）。
 	DefaultProbeTimeout = 10 * time.Second
+	// DefaultProbeColdStartWait 是首次启动或重启正在进行时 adapter.probe 等待 Kiro CLI 就绪的上限（D12）。实测 kiro-cli
+	// 的 initialize 约 0.9–2.6 秒返回，确认连接的 session/list 约几十毫秒；它小于 DefaultProbeTimeout。
+	DefaultProbeColdStartWait = 5 * time.Second
 	// DefaultInterruptTimeout 是 adapter.interrupt 的上限（需求 15.2）。
 	DefaultInterruptTimeout = 2 * time.Second
 	// DefaultDraftTTL 是草稿的有效期（需求 12.10）：创建超过它的草稿返回 draft_stale。
@@ -97,6 +100,9 @@ type Config struct {
 	PollInterval time.Duration
 	// ProbeTimeout 是 adapter.probe 的上限，默认 DefaultProbeTimeout（10 秒）。
 	ProbeTimeout time.Duration
+	// ProbeColdStartWait 是首次启动或重启正在进行时 adapter.probe 等待 Kiro CLI 就绪的上限，默认
+	// DefaultProbeColdStartWait（5 秒）；应小于 ProbeTimeout。
+	ProbeColdStartWait time.Duration
 	// InterruptTimeout 是 adapter.interrupt 的上限，默认 DefaultInterruptTimeout（2 秒）。
 	InterruptTimeout time.Duration
 	// DraftTTL 是草稿的有效期，默认 DefaultDraftTTL（30 分钟）。
@@ -128,6 +134,8 @@ type Adapter struct {
 	draftTTL         time.Duration
 	turnRetention    time.Duration
 	historyPageLimit int
+	// probeColdStartWait 见 Config.ProbeColdStartWait（D12）。
+	probeColdStartWait time.Duration
 
 	// life 是 Adapter 的生命周期：Close（probe.go）调用 lifeCancel 取消它。waitForRun 的等待、订阅轮询与历史流的实时
 	// 推送等后台工作都派生自它。
@@ -203,6 +211,8 @@ func New(cfg Config) *Adapter {
 		draftTTL:         durationOr(cfg.DraftTTL, DefaultDraftTTL),
 		turnRetention:    durationOr(cfg.TurnRetention, kiro.DefaultTurnRetention),
 		historyPageLimit: cfg.HistoryPageLimit,
+		// 冷启动时 probe 等待 Kiro CLI 就绪的上限（D12）。
+		probeColdStartWait: durationOr(cfg.ProbeColdStartWait, DefaultProbeColdStartWait),
 	}
 	if a.clock == nil {
 		a.clock = kiro.SystemClock()

@@ -7,8 +7,8 @@ package main
 //     错误并以退出码 1 结束，stdout 为空。
 //   - cliMissing：PRISM_KIRO_CLI 指向不存在的文件（PRISM_PLUGIN_PROTOCOL_VERSION 未设置）时，adapter.probe 返回合法的
 //     成功响应，Available 为 false；关闭 stdin 后插件在 10 秒内以退出码 0 结束。
-//   - fakeCLI：PRISM_KIRO_CLI 指向 fake-kiro-cli 时，插件在后台启动它，probe 随后变为 ready；关闭 stdin 后插件在 10 秒内
-//     以退出码 0 结束，fake-kiro-cli 在 5 秒内读到 stdin 的 EOF 后退出。
+//   - fakeCLI：PRISM_KIRO_CLI 指向 fake-kiro-cli 时，第一次 probe 让插件在后台启动它，并等到它就绪后返回 ready（D12）；
+//     关闭 stdin 后插件在 10 秒内以退出码 0 结束，fake-kiro-cli 在 5 秒内读到 stdin 的 EOF 后退出。
 //
 // 每次运行都检查 stdout 的每一行都是 PluginBridge 消息，stderr 有经 internal/redact 写出的中文日志。子进程的 HOME 与
 // USERPROFILE 指向临时目录，PRISM_KIRO_CLI 总是显式设置，测试不依赖本机真实的 kiro-cli 或用户目录。测试辅助以
@@ -51,9 +51,6 @@ const (
 	mainTestExitDeadline = 10 * time.Second
 	// mainTestKiroExitDeadline 是关闭插件的 stdin 后 kiro-cli 必须结束的期限（需求 4.12）。
 	mainTestKiroExitDeadline = 5 * time.Second
-	// mainTestReadyTimeout 与 mainTestPollInterval 是等待 probe 变为 ready 的上限与轮询间隔。
-	mainTestReadyTimeout = 30 * time.Second
-	mainTestPollInterval = 100 * time.Millisecond
 	// mainTestWaitDelay 是插件退出后等待其 stdout、stderr 关闭的上限（exec.Cmd.WaitDelay）。
 	mainTestWaitDelay = 2 * time.Second
 	// mainTestTailRunes 是失败说明中附带的 stderr 末尾的字符数。
@@ -164,10 +161,11 @@ func mainTestCLIMissing(t *testing.T, plugin string) {
 	p.checkLogs(t, home)
 }
 
-// mainTestFakeCLI：PRISM_KIRO_CLI 指向 fake-kiro-cli 时，插件在后台启动一个 kiro-cli acp --agent-engine=v3，probe 随后
-// 变为 ready（Available 为 true）。关闭 stdin 后插件在 10 秒内以退出码 0 结束；插件启动过的每个 fake-kiro-cli 进程都在
-// stdin 关闭后 5 秒内以退出码 0 退出（读到 stdin 的 EOF，不是被强制结束）。initialize 的 clientInfo.version 为插件版本。
-// 覆盖：需求 4.12、6.4、20.1；另见 4.3
+// mainTestFakeCLI：PRISM_KIRO_CLI 指向 fake-kiro-cli 时，冷启动后的第一次 probe 让插件在后台启动一个 kiro-cli acp
+// --agent-engine=v3，并等到它就绪后返回 ready（Available 为 true，D12），整个 probe 在 10 秒内返回。关闭 stdin 后插件在
+// 10 秒内以退出码 0 结束；插件启动过的每个 fake-kiro-cli 进程都在 stdin 关闭后 5 秒内以退出码 0 退出（读到 stdin 的 EOF，
+// 不是被强制结束）。initialize 的 clientInfo.version 为插件版本。
+// 覆盖：需求 4.12、6.4、20.1、7.1、7.3，D12；另见 4.3
 func mainTestFakeCLI(t *testing.T, plugin, fakeCLI string) {
 	home := t.TempDir()
 	records := filepath.Join(t.TempDir(), "records")
@@ -178,17 +176,16 @@ func mainTestFakeCLI(t *testing.T, plugin, fakeCLI string) {
 		fakeacp.EnvRecordDir:    records,
 	}))
 
-	deadline := time.Now().Add(mainTestReadyTimeout)
-	for {
-		c := mainTestCapability(t, p.call(t, "adapter.probe"))
-		if c.Available && c.Diagnostics.State == kiro.DiagStateReady {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s 内 probe 没有变为 ready，最后为 Available=%v，诊断 %s/%s：%s；stderr：\n%s", mainTestReadyTimeout,
-				c.Available, c.Diagnostics.State, c.Diagnostics.Code, c.Diagnostics.Summary, p.stderrTail())
-		}
-		time.Sleep(mainTestPollInterval)
+	// 冷启动后的第一次 probe 就等到 kiro-cli 完成 initialize 与确认连接的 session/list（D12，至多等待 5 秒），返回 ready，
+	// 不需要再次 probe；整个 probe 仍在 10 秒内返回（需求 7.1）。
+	start := time.Now()
+	c := mainTestCapability(t, p.call(t, "adapter.probe"))
+	if elapsed := time.Since(start); elapsed > adapter.DefaultProbeTimeout {
+		t.Errorf("adapter.probe 应在 %s 内返回，实际耗时 %s", adapter.DefaultProbeTimeout, elapsed)
+	}
+	if !c.Available || c.Diagnostics.State != kiro.DiagStateReady {
+		t.Fatalf("冷启动后的第一次 probe 应等到 Kiro CLI 就绪并返回 ready，实际为 Available=%v，诊断 %s/%s：%s；stderr：\n%s",
+			c.Available, c.Diagnostics.State, c.Diagnostics.Code, c.Diagnostics.Summary, p.stderrTail())
 	}
 
 	closedAt := time.Now()

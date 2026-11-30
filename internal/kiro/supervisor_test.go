@@ -956,3 +956,131 @@ func TestSupervisorNotInstalled(t *testing.T) {
 	supTestWantState(t, r.sup.Probe(), DiagStateConnecting, DiagCodeRuntimeConnecting)
 	supTestEventually(t, func() bool { return r.sup.Report().Available }, "安装后恢复为 ready")
 }
+
+// 覆盖：D12（StartInProgress 只在首次启动或进程退出后的重启已经开始、Initialize_Result 还没有到达时为 true：冷启动的
+// 第一次 Probe 之后诊断为 connecting 且 facts.running 为 false，与退避等待的诊断相同，要靠它区分；启动失败后的退避等待
+// 与之后的重试——即使重试的进程已经启动——都为 false；未找到 kiro-cli 与关闭之后为 false）、需求 7.2、4.9
+func TestSupervisorStartInProgress(t *testing.T) {
+	wantRunning := func(t *testing.T, rep DiagnosticReport, want bool) {
+		t.Helper()
+		if running, _ := rep.Diagnostic.Facts["running"].(bool); running != want {
+			t.Errorf("facts.running = %v，期望 %v（诊断 %s：%s）", running, want, rep.Diagnostic.State, rep.Diagnostic.Summary)
+		}
+	}
+
+	t.Run("冷启动与意外退出后的重启", func(t *testing.T) {
+		// initialize 延迟 300 毫秒，留出检查启动中状态的时间；第二次 session/list 让 Fake 以退出码 4 退出（第一次是启动后
+		// 确认连接的 session/list），模拟进程意外退出。
+		r := supTestNewRig(t, &fakeacp.Scenario{
+			Quiet:      true,
+			Initialize: fakeacp.InitializeSpec{DelayMs: 300},
+			Faults:     []fakeacp.Fault{{Method: MethodSessionList, Skip: 1, Exit: fakeacp.Int(4)}},
+		})
+		ctx := supTestContext(t)
+		if r.sup.StartInProgress() {
+			t.Fatal("还没有任何请求时不应有启动在进行")
+		}
+		rep := r.sup.Probe()
+		supTestWantState(t, rep, DiagStateConnecting, DiagCodeRuntimeConnecting)
+		wantRunning(t, rep, false)
+		if !r.sup.StartInProgress() {
+			t.Fatal("冷启动的 Probe 开始启动之后，到 Initialize_Result 到达之前应有启动在进行")
+		}
+		conn, _, err := r.sup.Conn(ctx)
+		if err != nil {
+			t.Fatalf("Conn 失败：%v", err)
+		}
+		if r.sup.StartInProgress() {
+			t.Error("收到 Initialize_Result 之后启动已经结束")
+		}
+		supTestEventually(t, func() bool { return r.sup.Report().Available }, "诊断变为 ready")
+		if r.sup.StartInProgress() {
+			t.Error("就绪之后不应有启动在进行")
+		}
+
+		if err := conn.Call(ctx, MethodSessionList, map[string]any{}, nil); !errors.Is(err, ErrConnClosed) {
+			t.Fatalf("Fake 退出后调用应以 ErrConnClosed 结束：%v", err)
+		}
+		if e := r.nextExit(); !e.Initialized || !e.Unexpected {
+			t.Fatalf("退出通知 = %+v，期望已初始化的进程意外退出", e)
+		}
+		rep = r.sup.Probe()
+		supTestWantState(t, rep, DiagStateConnecting, DiagCodeRuntimeConnecting)
+		wantRunning(t, rep, false)
+		if !r.sup.StartInProgress() {
+			t.Fatal("进程意外退出后，Probe 开始的重启应算启动在进行")
+		}
+		if _, _, err := r.sup.Conn(ctx); err != nil {
+			t.Fatalf("重启失败：%v", err)
+		}
+		if r.sup.StartInProgress() {
+			t.Error("重启收到 Initialize_Result 之后启动已经结束")
+		}
+	})
+
+	t.Run("启动失败后的退避等待与重试", func(t *testing.T) {
+		r := supTestNewRig(t, &fakeacp.Scenario{Quiet: true, Faults: []fakeacp.Fault{{Method: MethodInitialize, Exit: fakeacp.Int(3)}}})
+		if err := supTestRecv(t, r.connAsync(), "第 1 次启动"); !errors.Is(err, errExitedBeforeInit) {
+			t.Fatalf("第 1 次启动应失败：%v", err)
+		}
+		if r.sup.StartInProgress() {
+			t.Error("启动失败之后没有启动在进行")
+		}
+
+		// 重试之前先等待 1 秒的退避间隔：诊断与冷启动刚开始时一样是 connecting 且 facts.running 为 false。
+		rep := r.sup.Probe()
+		supTestWantState(t, rep, DiagStateConnecting, DiagCodeRuntimeConnecting)
+		wantRunning(t, rep, false)
+		supTestAwaitTimer(t, r.clock, time.Second)
+		if r.sup.StartInProgress() {
+			t.Error("启动失败后的退避等待不算启动在进行")
+		}
+
+		// 退避结束后的重试：进程已经启动、一直等不到 Initialize_Result，仍不算（此前有启动失败）。
+		r.writeScenario(&fakeacp.Scenario{Quiet: true, Initialize: fakeacp.InitializeSpec{NoResponse: true}})
+		errc := r.connAsync()
+		r.clock.Advance(time.Second)
+		supTestAwaitTimer(t, r.clock, DefaultInitTimeout)
+		rep = r.sup.Report()
+		supTestWantState(t, rep, DiagStateConnecting, DiagCodeRuntimeConnecting)
+		wantRunning(t, rep, true)
+		if r.sup.StartInProgress() {
+			t.Error("启动失败之后的重试不算启动在进行，即使重试的进程已经启动")
+		}
+		r.clock.Advance(DefaultInitTimeout)
+		if err := supTestRecv(t, errc, "重试"); !errors.Is(err, errInitTimeout) {
+			t.Fatalf("重试应因初始化超时失败：%v", err)
+		}
+		if r.sup.StartInProgress() {
+			t.Error("重试失败之后没有启动在进行")
+		}
+	})
+
+	t.Run("未找到 kiro-cli", func(t *testing.T) {
+		r := supTestNewRig(t, &fakeacp.Scenario{Quiet: true})
+		r.setEnv(EnvKiroCLI, "")
+		supTestWantState(t, r.sup.Probe(), DiagStateNotInstalled, DiagCodeProgramNotFound)
+		if r.sup.StartInProgress() {
+			t.Error("未找到 kiro-cli 时不会启动，不应有启动在进行")
+		}
+	})
+
+	t.Run("关闭之后", func(t *testing.T) {
+		r := supTestNewRig(t, &fakeacp.Scenario{Quiet: true, Initialize: fakeacp.InitializeSpec{NoResponse: true}})
+		r.sup.Probe()
+		supTestAwaitTimer(t, r.clock, DefaultInitTimeout)
+		if !r.sup.StartInProgress() {
+			t.Fatal("等待 Initialize_Result 期间应有启动在进行")
+		}
+		if err := r.sup.Close(); err != nil {
+			t.Fatalf("Close 失败：%v", err)
+		}
+		if r.sup.StartInProgress() {
+			t.Error("Close 之后不应有启动在进行")
+		}
+		r.sup.Probe()
+		if r.sup.StartInProgress() {
+			t.Error("Close 之后的 Probe 不再启动进程，不应有启动在进行")
+		}
+	})
+}
