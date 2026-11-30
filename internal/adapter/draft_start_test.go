@@ -181,11 +181,12 @@ func draftTestPromptText(t *testing.T, r fakeacp.Record) string {
 	return b.String()
 }
 
-// 覆盖：需求 12.5（以草稿的 Cwd 调用 session/new，_meta.kiro 只含草稿中明确选择的 modeId——plan.set 映射为 quick-spec——、
-// modelId 与 effortLevel，没有选择时不传）、需求 12.13（选择了权限时恰好一次以 configId 为 autopilot 的
-// session/set_config_option 在首条消息之前应用，未选择时不调用）、需求 12.6（受理后返回新会话、Accepted 与 Visible 为 true
-// 的回执与可见性）、需求 9.6（首个 Turn 结束后 session/close）、需求 12.3（草稿开始之后不能再修改）；新会话经
-// rememberSession 记下 cwd、暂定标题与来源
+// 覆盖：需求 12.5 与 D11 的第 3 条（以草稿的 Cwd 调用 session/new，_meta.kiro 只含草稿中明确选择的 modeId——plan.set 映射为
+// quick-spec——与 modelId，没有选择时不传；选择了推理强度也不经 session/new 传入 effortLevel）、需求 12.13（选择了权限时恰好
+// 一次以 configId 为 autopilot 的 session/set_config_option 在首条消息之前应用，未选择时不调用）、D11 的第 4 条（新会话支持
+// 所选的推理强度时，在权限之后、首条消息之前以 configId 为 effortLevel 的 session/set_config_option 应用）、需求 12.6（受理后
+// 返回新会话、Accepted 与 Visible 为 true 的回执与可见性）、需求 9.6（首个 Turn 结束后 session/close）、需求 12.3（草稿开始
+// 之后不能再修改）；新会话经 rememberSession 记下 cwd、暂定标题与来源
 func TestDraftStartPassesOnlyExplicitSelections(t *testing.T) {
 	h := harnessNew(t, harnessConformanceScenario(t))
 	draftTestPrimeCatalog(t, h, draftTestPrimeSession)
@@ -220,10 +221,10 @@ func TestDraftStartPassesOnlyExplicitSelections(t *testing.T) {
 	h.waitTurn(turn)
 	draftTestReleased(t, h, sid)
 
-	// 选择了模型、推理强度、权限与 Spec 模式。
+	// 明确选择目录的当前模型（保留推理强度）、推理强度、权限与 Spec 模式。
 	cwd = t.TempDir()
 	draftTestOpen(t, h, "draft_chosen", cwd)
-	draftTestMustControl(t, h, "draft_chosen", actionModelSwitch, map[string]any{"option_id": "claude-haiku-4.5"})
+	draftTestMustControl(t, h, "draft_chosen", actionModelSwitch, map[string]any{"option_id": "claude-sonnet-4.5"})
 	draftTestMustControl(t, h, "draft_chosen", actionReasoningSwitch, map[string]any{"option_id": "high"})
 	draftTestMustControl(t, h, "draft_chosen", actionPermissionSwitch, map[string]any{"option_id": "off"})
 	draftTestMustControl(t, h, "draft_chosen", actionPlanSet, map[string]any{"enabled": true})
@@ -238,19 +239,22 @@ func TestDraftStartPassesOnlyExplicitSelections(t *testing.T) {
 	if len(news) != 1 {
 		t.Fatalf("应调用一次 session/new，实际 %d 次", len(news))
 	}
-	want := map[string]any{"modeId": modeIDQuickSpec, "modelId": "claude-haiku-4.5", "effortLevel": "high"}
+	want := map[string]any{"modeId": modeIDQuickSpec, "modelId": "claude-sonnet-4.5"}
 	if _, meta := draftTestNewParams(t, news[0]); !reflect.DeepEqual(meta, want) {
-		t.Fatalf("session/new 的 _meta.kiro 应只含明确选择 %v，实际为 %v", want, meta)
+		t.Fatalf("session/new 的 _meta.kiro 应只含明确选择的模式与模型 %v（不含 effortLevel），实际为 %v", want, meta)
 	}
 	configs := h.callsFor(kiro.MethodSessionSetConfigOption, sid)
 	prompts := h.callsFor(kiro.MethodSessionPrompt, sid)
-	if len(configs) != 1 || len(prompts) != 1 {
-		t.Fatalf("应恰好调用一次 set_config_option 与一次 session/prompt，实际 %d 次与 %d 次", len(configs), len(prompts))
+	if len(configs) != 2 || len(prompts) != 1 {
+		t.Fatalf("应调用两次 set_config_option（权限与推理强度）与一次 session/prompt，实际 %d 次与 %d 次", len(configs), len(prompts))
 	}
-	if id, value := draftTestConfig(t, configs[0]); id != kiro.ConfigIDAutopilot || value != "off" || configs[0].Seq > prompts[0].Seq {
-		t.Fatalf("权限应在首条消息之前以 autopilot=off 应用，实际为 %s=%s（序号 %d，prompt 为 %d）", id, value, configs[0].Seq, prompts[0].Seq)
+	for i, applied := range [][2]string{{kiro.ConfigIDAutopilot, "off"}, {kiro.ConfigIDEffortLevel, "high"}} {
+		if id, value := draftTestConfig(t, configs[i]); id != applied[0] || value != applied[1] || configs[i].Seq > prompts[0].Seq {
+			t.Fatalf("第 %d 次 set_config_option 应在首条消息之前以 %s=%s 应用，实际为 %s=%s（序号 %d，prompt 为 %d）",
+				i+1, applied[0], applied[1], id, value, configs[i].Seq, prompts[0].Seq)
+		}
 	}
-	if info, _ := h.world.Session(sid); info.Mode != modeIDQuickSpec || info.Model != "claude-haiku-4.5" || info.EffortLevel != "high" ||
+	if info, _ := h.world.Session(sid); info.Mode != modeIDQuickSpec || info.Model != "claude-sonnet-4.5" || info.EffortLevel != "high" ||
 		info.Autopilot != "off" {
 		t.Fatalf("新会话应采用草稿的选择，实际为模式 %s、模型 %s、推理强度 %s、autopilot %s", info.Mode, info.Model, info.EffortLevel, info.Autopilot)
 	}
@@ -548,4 +552,101 @@ func TestDraftStartRejectsInvalidAttachments(t *testing.T) {
 	}
 	h.waitTurn(draftTestVisible(t, h, res, cwd))
 	draftTestReleased(t, h, res.Session.NativeSessionID)
+}
+
+// draftTestWarned 断言插件为会话 sid 记了恰好一条消息为 msg 的 WARN 日志，且这条日志不含首条消息的正文 text。
+func draftTestWarned(t *testing.T, h *harness, msg, sid, text string) {
+	t.Helper()
+	n := 0
+	for _, line := range h.logLines() {
+		if !strings.Contains(line, msg) || !strings.Contains(line, "session_id="+sid) {
+			continue
+		}
+		n++
+		if !strings.Contains(line, "level=WARN") || strings.Contains(line, text) {
+			t.Errorf("应是不含消息正文的警告日志：%s", line)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("应为会话 %s 记一条“%s”的日志，实际 %d 条", sid, msg, n)
+	}
+}
+
+// 覆盖：D11 的第 4 条（新会话的目录没有草稿所选的推理强度时不调用 session/set_config_option；以 configId 为 effortLevel 的
+// session/set_config_option 失败时不重试；两种情况都只记一条不含消息正文的中文警告日志，首条消息照常发送）、D11 的第 3 条
+// （session/new 不传 effortLevel）、需求 12.6（两种情况都返回首条消息已受理的结果）、需求 9.6（首个 Turn 结束后 session/close）
+func TestDraftEffortNotAppliedStillSendsFirstMessage(t *testing.T) {
+	sc := draftTestEffortScenario()
+	sc.Faults = []fakeacp.Fault{{
+		Method: kiro.MethodSessionSetConfigOption, Times: 1,
+		Match: map[string]json.RawMessage{"configId": json.RawMessage(`"effortLevel"`)},
+		Error: &fakeacp.ErrorSpec{Code: -32603, Message: "设置失败"},
+	}}
+	h := harnessNew(t, sc)
+	draftTestPrimeCatalog(t, h, draftTestEffortSonnet)
+
+	// 新会话不支持所选的值：草稿没有选择模型，新会话采用默认模型 auto，没有 effortLevel 配置项。
+	cwd := t.TempDir()
+	draftTestOpen(t, h, "draft_effort_unsupported", cwd)
+	draftTestMustControl(t, h, "draft_effort_unsupported", actionReasoningSwitch, map[string]any{"option_id": "high"})
+	text := "请回复一句话：推理强度不受支持"
+	mark := h.mark()
+	res, err := draftTestStartDraft(h, "draft_effort_unsupported", cwd, harnessMessage(text))
+	if err != nil {
+		t.Fatalf("新会话不支持所选的推理强度时首条消息应照常发送：%v", err)
+	}
+	turn := draftTestVisible(t, h, res, cwd)
+	sid := res.Session.NativeSessionID
+	if news := draftTestNews(h, mark); len(news) != 1 {
+		t.Fatalf("应调用一次 session/new，实际 %d 次", len(news))
+	} else if _, meta := draftTestNewParams(t, news[0]); meta != nil {
+		t.Fatalf("只选择了推理强度时 session/new 不应带 _meta.kiro，实际为 %v", meta)
+	}
+	if n := len(h.callsFor(kiro.MethodSessionSetConfigOption, sid)); n != 0 {
+		t.Fatalf("新会话不支持所选的推理强度时不应调用 set_config_option，实际 %d 次", n)
+	}
+	if n := len(h.callsFor(kiro.MethodSessionPrompt, sid)); n != 1 {
+		t.Fatalf("新会话应收到一次 session/prompt，实际 %d 次", n)
+	}
+	draftTestWarned(t, h, string(draftLogEffortUnsupported), sid, text)
+	if info, _ := h.world.Session(sid); info.Model != "auto" || info.EffortLevel != "" {
+		t.Fatalf("新会话应保持默认模型 auto、没有推理强度，实际为模型 %s、推理强度 %q", info.Model, info.EffortLevel)
+	}
+	h.waitTurn(turn)
+	draftTestReleased(t, h, sid)
+
+	// 应用失败：明确选择目录的当前模型 claude-sonnet-4.5，新会话支持 high，但 set_config_option 返回错误。上面新建的会话
+	// 使用 auto，最近一次目录因此没有 effortLevel，先重新加载 claude-sonnet-4.5 的会话。
+	draftTestPrimeCatalog(t, h, draftTestEffortSonnet)
+	cwd = t.TempDir()
+	draftTestOpen(t, h, "draft_effort_failed", cwd)
+	draftTestMustControl(t, h, "draft_effort_failed", actionModelSwitch, map[string]any{"option_id": "claude-sonnet-4.5"})
+	draftTestMustControl(t, h, "draft_effort_failed", actionReasoningSwitch, map[string]any{"option_id": "high"})
+	text = "请回复一句话：推理强度应用失败"
+	mark = h.mark()
+	res, err = draftTestStartDraft(h, "draft_effort_failed", cwd, harnessMessage(text))
+	if err != nil {
+		t.Fatalf("应用推理强度失败时首条消息应照常发送：%v", err)
+	}
+	turn = draftTestVisible(t, h, res, cwd)
+	sid = res.Session.NativeSessionID
+	if news := draftTestNews(h, mark); len(news) != 1 {
+		t.Fatalf("应调用一次 session/new，实际 %d 次", len(news))
+	} else if _, meta := draftTestNewParams(t, news[0]); !reflect.DeepEqual(meta, map[string]any{"modelId": "claude-sonnet-4.5"}) {
+		t.Fatalf("session/new 的 _meta.kiro 应只含明确选择的模型，实际为 %v", meta)
+	}
+	configs := h.callsFor(kiro.MethodSessionSetConfigOption, sid)
+	prompts := h.callsFor(kiro.MethodSessionPrompt, sid)
+	if len(configs) != 1 || len(prompts) != 1 {
+		t.Fatalf("应调用一次 set_config_option（不重试）与一次 session/prompt，实际 %d 次与 %d 次", len(configs), len(prompts))
+	}
+	if id, value := draftTestConfig(t, configs[0]); id != kiro.ConfigIDEffortLevel || value != "high" || configs[0].Seq > prompts[0].Seq {
+		t.Fatalf("推理强度应在首条消息之前以 effortLevel=high 尝试应用，实际为 %s=%s（序号 %d，prompt 为 %d）", id, value, configs[0].Seq, prompts[0].Seq)
+	}
+	draftTestWarned(t, h, string(draftLogEffortFailed), sid, text)
+	if info, _ := h.world.Session(sid); info.Model != "claude-sonnet-4.5" || info.EffortLevel != "medium" {
+		t.Fatalf("应用失败时新会话应保持模型的默认推理强度 medium，实际为模型 %s、推理强度 %q", info.Model, info.EffortLevel)
+	}
+	h.waitTurn(turn)
+	draftTestReleased(t, h, sid)
 }

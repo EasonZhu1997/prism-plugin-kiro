@@ -90,6 +90,25 @@ func (c *catalog) currentMode() string {
 	return ""
 }
 
+// current 返回配置项 id 的 currentValue；没有该配置项时为空串。
+func (c *catalog) current(id string) string {
+	if opt := c.option(id); opt != nil {
+		return opt.CurrentValue
+	}
+	return ""
+}
+
+// without 返回去掉配置项 id 的目录副本。
+func (c *catalog) without(id string) *catalog {
+	out := &catalog{modes: c.modes}
+	for _, o := range c.options {
+		if o.ID != id {
+			out.options = append(out.options, o)
+		}
+	}
+	return out
+}
+
 // parseCatalog 从 session/new、session/load 或 set_config_option 的结果中取出 configOptions 与 modes。
 func parseCatalog(raw json.RawMessage, prev *catalog) *catalog {
 	var r struct {
@@ -422,11 +441,29 @@ type draft struct {
 	started                         *pluginbridge.StartSessionWithMessageResult
 }
 
+// draftModel 返回草稿的有效模型：明确选择的模型，没有选择时为目录的当前模型（设计 D11）。
+func draftModel(cat *catalog, dr *draft) string {
+	if dr.model != "" {
+		return dr.model
+	}
+	return cat.current("model")
+}
+
+// draftEffortOffered 报告草稿能否选择推理强度：目录有 effortLevel 配置项，且草稿的有效模型就是目录的当前模型（设计 D11）。
+func draftEffortOffered(cat *catalog, dr *draft) bool {
+	return cat.option("effortLevel") != nil && draftModel(cat, dr) == cat.current("model")
+}
+
+// draftControlsLocked 按最近一次目录生成草稿控件；草稿不能选择推理强度时省略推理强度的选项、当前值与切换动作。
 func (a *adapter) draftControlsLocked(dr *draft) map[string]any {
 	if a.catalog == nil {
 		return map[string]any{}
 	}
-	return controls(a.catalog, dr.model, dr.effort, dr.permission, dr.mode)
+	cat := a.catalog
+	if !draftEffortOffered(cat, dr) {
+		cat = cat.without("effortLevel")
+	}
+	return controls(cat, dr.model, dr.effort, dr.permission, dr.mode)
 }
 
 func (a *adapter) OpenDraft(ctx context.Context, req pluginbridge.DraftOpenRequest) (pluginbridge.DraftOpenResult, error) {
@@ -451,10 +488,13 @@ func (a *adapter) ControlDraft(ctx context.Context, req pluginbridge.DraftContro
 		if !cat.has("model", value) {
 			return pluginbridge.DraftControlResult{}, errStale("模型 %q 不在目录中", value)
 		}
+		if value != draftModel(cat, dr) {
+			dr.effort = "" // 换到另一个模型时清除已选的推理强度
+		}
 		dr.model = value
 	case "reasoning.switch":
-		if !cat.has("effortLevel", value) {
-			return pluginbridge.DraftControlResult{}, errStale("推理强度 %q 不在目录中", value)
+		if !draftEffortOffered(cat, dr) || !cat.has("effortLevel", value) {
+			return pluginbridge.DraftControlResult{}, errStale("推理强度 %q 不可用", value)
 		}
 		dr.effort = value
 	case "permission.switch":
@@ -491,14 +531,15 @@ func (a *adapter) StartSessionWithMessage(ctx context.Context, req pluginbridge.
 	return a.startSession(ctx, req.Cwd, &draft{}, req.Message)
 }
 
-// startSession 以 cwd 调用 session/new（_meta.kiro 只含明确选择），按需应用权限，再发送首条消息。
+// startSession 以 cwd 调用 session/new（_meta.kiro 只含明确选择的 modeId 与 modelId），按需应用权限与推理强度，再发送
+// 首条消息。推理强度只在新会话的目录有该取值时应用，不支持或应用失败时记日志后照常发送（设计 D11）。
 func (a *adapter) startSession(ctx context.Context, cwd string, dr *draft, msg pluginbridge.InboundMessage) (pluginbridge.StartSessionWithMessageResult, error) {
 	var none pluginbridge.StartSessionWithMessageResult
 	if info, err := os.Stat(cwd); cwd == "" || !filepath.IsAbs(cwd) || err != nil || !info.IsDir() {
 		return none, errors.New("新建会话的工作目录必须是已存在的绝对路径")
 	}
 	kiro := map[string]any{}
-	for k, v := range map[string]string{"modeId": dr.mode, "modelId": dr.model, "effortLevel": dr.effort} {
+	for k, v := range map[string]string{"modeId": dr.mode, "modelId": dr.model} {
 		if v != "" {
 			kiro[k] = v
 		}
@@ -529,6 +570,16 @@ func (a *adapter) startSession(ctx context.Context, cwd string, dr *draft, msg p
 			a.closeSession(s)
 			lock.Unlock()
 			return none, fmt.Errorf("应用草稿的权限选择失败：%v", err)
+		}
+	}
+	if dr.effort != "" {
+		a.mu.Lock()
+		supported := s.cat.has("effortLevel", dr.effort)
+		a.mu.Unlock()
+		if !supported {
+			logf("msg=新会话不支持草稿选择的推理强度，未应用 session=%s", s.id)
+		} else if _, err := a.call(ctx, "session/set_config_option", map[string]any{"sessionId": s.id, "configId": "effortLevel", "value": dr.effort}); err != nil {
+			logf("msg=应用草稿选择的推理强度失败，照常发送首条消息 session=%s error=%q", s.id, err.Error())
 		}
 	}
 	receipt, err := a.prompt(ctx, s, msg, lock)

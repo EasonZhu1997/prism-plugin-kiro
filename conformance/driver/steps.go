@@ -19,7 +19,8 @@ const (
 	sessMissing = "sess_c0f0ffff-0000-4000-8000-00000000ffff" // 不存在的会话
 
 	draftA = "conformance-draft-a" // 尚无 Option_Catalog 时打开的草稿，启动后得到会话 A
-	draftB = "conformance-draft-b" // 有 Option_Catalog 后打开、带全部选择的草稿，启动后得到会话 B
+	draftB = "conformance-draft-b" // 有 Option_Catalog 后打开、保持目录当前模型并选择推理强度、权限与计划模式的草稿，启动后得到会话 B
+	draftC = "conformance-draft-c" // 选了推理强度后换到另一个模型的草稿，启动后得到会话 C
 
 	tagDraftA   = "[草稿A]"
 	tagDraftB   = "[草稿B]"
@@ -31,7 +32,8 @@ const (
 	thoughtMarker = "思考内容-不应外显"
 
 	modelDefault = "claude-sonnet-4.5" // 场景目录的默认模型（支持推理强度）
-	modelOther   = "claude-haiku-4.5"  // 切换目标（同样支持推理强度）
+	// modelOther 是切换目标，同样支持推理强度：会话切过去之后才公布它的推理强度，草稿换到它时因此省略推理强度（D11）。
+	modelOther = "claude-haiku-4.5"
 )
 
 // 权限选项的固定中文标签（需求 18.15）。
@@ -54,7 +56,7 @@ func (d *driver) steps() []step {
 		{"adapter.startDraftWithMessage：新建会话 A 并发送首条消息，session/new 不传未选择的项", d.stepStartDraftA},
 		{"adapter.subscribe：订阅会话 A，不加载会话", d.stepSubscribeA},
 		{"adapter.waitForRun：返回终态事件，订阅收到进度与相同的终态，Turn 结束后关闭会话", d.stepWaitA},
-		{"带选择的草稿：controlDraft 切换模型、推理强度、权限与 plan.set，session/new 只传明确选择，权限先于首条消息应用", d.stepDraftSelections},
+		{"带选择的草稿：session/new 只传明确选择的 modeId 与 modelId，权限与推理强度先于首条消息应用，换到另一个模型后省略推理强度", d.stepDraftSelections},
 		{"adapter.readHistoryStream：从新到旧推送最近的 Turn，向前翻页、映射与 ID 稳定，读完关闭会话", d.stepHistory},
 		{"adapter.readDetail：3 秒内返回模型、推理强度、权限与计划模式控件，不加载会话", d.stepDetail},
 		{"controlSession model.switch 与 reasoning.switch：调用 session/set_config_option，详情刷新，用完关闭会话", d.stepSwitchModelReasoning},

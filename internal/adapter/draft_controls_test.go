@@ -1,8 +1,8 @@
 package adapter
 
 // 本文件测试 adapter.openDraft 与 controlDraft（任务 24.1；需求 12.1–12.4、12.10；设计 Detail_Snapshot 一节的 Vibe/Spec
-// 映射）。以进程内的 Fake_ACP_Agent 为后端，用 Fake 的记录断言草稿操作不向 Kiro CLI 发请求。测试辅助以 draftTest 开头，
-// 新建会话的测试见 draft_start_test.go。
+// 映射，以及 D11 的草稿推理强度规则）。以进程内的 Fake_ACP_Agent 为后端，用 Fake 的记录断言草稿操作不向 Kiro CLI 发请求。
+// 测试辅助以 draftTest 开头，新建会话的测试见 draft_start_test.go。
 
 import (
 	"slices"
@@ -14,8 +14,44 @@ import (
 	"github.com/EasonZhu1997/prism-plugin-kiro/conformance/fakeacp"
 )
 
-// draftTestPrimeSession 是一致性场景中用来取得 Option_Catalog 的预置会话（等待用户的会话，没有历史 Turn）。
+// draftTestPrimeSession 是一致性场景中用来取得 Option_Catalog 的预置会话（等待用户的会话，没有历史 Turn；模型为场景的默认
+// 模型 claude-sonnet-4.5，支持 low、medium 与 high 三档推理强度）。
 const draftTestPrimeSession = "sess_c0f00002-0000-4000-8000-000000000002"
+
+// draftTestEffortScenario 的预置会话，分别使用 claude-sonnet-4.5、claude-haiku-4.5 与 auto：加载其中一个，最近一次
+// Option_Catalog 的当前模型就是它的模型。
+const (
+	draftTestEffortSonnet = "sess_draft-effort-sonnet"
+	draftTestEffortHaiku  = "sess_draft-effort-haiku"
+	draftTestEffortAuto   = "sess_draft-effort-auto"
+)
+
+// draftTestEffortScenario 返回按模型公布推理强度的场景（Kiro CLI 3.7.1 的形状：当前模型支持时 configOptions 才有
+// effortLevel）：claude-sonnet-4.5 支持 low、medium 与 high（默认 medium），claude-haiku-4.5 支持 low 与 medium（默认 low），
+// auto 不支持推理强度；新会话默认使用 auto。
+func draftTestEffortScenario() *fakeacp.Scenario {
+	sc := harnessSessionScenario(draftTestEffortSonnet, draftTestEffortHaiku, draftTestEffortAuto)
+	sc.Catalog = fakeacp.CatalogSpec{
+		Models: []fakeacp.ModelSpec{
+			{Value: "auto", Name: "auto"},
+			{Value: "claude-sonnet-4.5", Name: "Claude Sonnet 4.5", EffortLevels: []string{"low", "medium", "high"}, DefaultEffortLevel: "medium"},
+			{Value: "claude-haiku-4.5", Name: "Claude Haiku 4.5", EffortLevels: []string{"low", "medium"}, DefaultEffortLevel: "low"},
+		},
+		DefaultModel: "auto",
+	}
+	for i, model := range []string{"claude-sonnet-4.5", "claude-haiku-4.5", "auto"} {
+		sc.Sessions[i].Model = model
+	}
+	return sc
+}
+
+// draftTestNoRequests 断言 mark 之后插件没有向 Kiro CLI 发请求。
+func draftTestNoRequests(t *testing.T, h *harness, mark int64, what string) {
+	t.Helper()
+	if reqs := h.requestsSince(mark); len(reqs) > 0 {
+		t.Fatalf("%s不应向 Kiro CLI 发请求，Fake 收到了 %v", what, draftTestMethods(reqs))
+	}
+}
 
 // draftTestPrimeCatalog 以一个使用计数加载预置会话并立即释放（会话随即关闭），让 SessionManager 得到最近一次
 // Option_Catalog，相当于插件之前打开过某个会话。
@@ -155,8 +191,9 @@ func TestDraftOpenWithoutCatalog(t *testing.T) {
 }
 
 // 覆盖：需求 12.1（草稿控件含最近一次 Option_Catalog 中的模型、推理强度与权限选项，以及 Vibe/Spec 的 plan_mode；用户未选择
-// 的项不显示当前值，plan_mode.enabled 为 false）、需求 12.3（目标在目录中时记录选择并返回更新后的控件，plan.set 记为映射后
-// 的模式）、需求 12.4（目标不在目录中时返回 control_target_stale: 并保持原选择）；openDraft 与 controlDraft 不发请求
+// 的项不显示当前值，plan_mode.enabled 为 false；没有选择模型时推理强度取目录当前模型的选项，D11）、需求 12.3（目标在目录中
+// 时记录选择并返回更新后的控件，plan.set 记为映射后的模式）、需求 12.4（目标不在目录中时返回 control_target_stale: 并保持原
+// 选择）；openDraft 与 controlDraft 不发请求
 func TestDraftControlsFromCatalog(t *testing.T) {
 	h := harnessNew(t, harnessConformanceScenario(t))
 	draftTestPrimeCatalog(t, h, draftTestPrimeSession)
@@ -190,20 +227,22 @@ func TestDraftControlsFromCatalog(t *testing.T) {
 	draftTestStale(t, h, "draft_full", actionPermissionSwitch, map[string]any{"option_id": "maybe"})
 	draftTestStale(t, h, "draft_full", actionModelSwitch, map[string]any{})
 
+	// 没有选择模型：有效模型是目录的当前模型 claude-sonnet-4.5，可以选择它的推理强度（换模型的规则见
+	// TestDraftEffortFollowsCurrentModel）。
+	c = draftTestMustControl(t, h, "draft_full", actionReasoningSwitch, map[string]any{"option_id": "high"})
+	if got := draftTestCurrent(c, "current_reasoning"); got != "high" {
+		t.Fatalf("reasoning.switch 之后 current_reasoning 应为 high，实际为 %q", got)
+	}
+	draftTestNoKeys(t, c, "current_model", "current_permission")
 	c = draftTestMustControl(t, h, "draft_full", actionModelSwitch, map[string]any{"option_id": "claude-haiku-4.5"})
 	if got := draftTestCurrent(c, "current_model"); got != "claude-haiku-4.5" {
 		t.Fatalf("model.switch 之后 current_model 应为 claude-haiku-4.5，实际为 %q", got)
 	}
-	draftTestNoKeys(t, c, "current_reasoning", "current_permission")
 	draftTestStale(t, h, "draft_full", actionModelSwitch, map[string]any{"option_id": "gpt-9"})
-	c = draftTestMustControl(t, h, "draft_full", actionReasoningSwitch, map[string]any{"option_id": "high"})
+	c = draftTestMustControl(t, h, "draft_full", actionPermissionSwitch, "off")
 	if got := draftTestCurrent(c, "current_model"); got != "claude-haiku-4.5" {
 		t.Fatalf("目标过期的 model.switch 不应改变已有的选择，current_model 实际为 %q", got)
 	}
-	if got := draftTestCurrent(c, "current_reasoning"); got != "high" {
-		t.Fatalf("reasoning.switch 之后 current_reasoning 应为 high，实际为 %q", got)
-	}
-	c = draftTestMustControl(t, h, "draft_full", actionPermissionSwitch, "off")
 	if current, _ := c["current_permission"].(map[string]any); current["id"] != "off" || current["label"] != permissionLabelOff {
 		t.Fatalf("permission.switch 之后 current_permission 应为 off 与固定标签，实际为 %v", c["current_permission"])
 	}
@@ -241,4 +280,76 @@ func TestDraftControlsOmitMissingCategories(t *testing.T) {
 	draftTestStale(t, h, "draft_partial", actionReasoningSwitch, map[string]any{"option_id": "high"})
 	draftTestStale(t, h, "draft_partial", actionPermissionSwitch, map[string]any{"option_id": "off"})
 	draftTestStale(t, h, "draft_partial", actionPlanSet, map[string]any{"enabled": true})
+}
+
+// 覆盖：D11 的第 1、2 条（草稿的有效模型是明确选择的模型，没有选择时为最近一次目录的当前模型；只有有效模型等于这份目录的
+// 当前模型、且目录有 effortLevel 配置项时，才提供推理强度的选项、当前值与 reasoning.switch；明确选择当前模型不清除已选的
+// 推理强度，换到另一个模型时清除并省略；不提供推理强度时 reasoning.switch 返回 control_target_stale: 且选择不变；最近一次
+// 目录换成别的会话的目录后，按它的当前模型重新判断）、需求 12.3、12.4；草稿操作不向 Kiro CLI 发请求
+func TestDraftEffortFollowsCurrentModel(t *testing.T) {
+	h := harnessNew(t, draftTestEffortScenario())
+	draftTestPrimeCatalog(t, h, draftTestEffortSonnet)
+	cwd := t.TempDir()
+	mark := h.mark()
+	res := draftTestOpen(t, h, "draft_effort", cwd)
+	if got := draftTestIDs(res.Controls, "reasoning_options"); !slices.Equal(got, []string{"low", "medium", "high"}) {
+		t.Fatalf("没有选择模型时应提供目录当前模型 claude-sonnet-4.5 的推理强度，实际为 %v", got)
+	}
+	c := draftTestMustControl(t, h, "draft_effort", actionReasoningSwitch, map[string]any{"option_id": "high"})
+	if got := draftTestCurrent(c, "current_reasoning"); got != "high" {
+		t.Fatalf("reasoning.switch 之后 current_reasoning 应为 high，实际为 %q", got)
+	}
+	c = draftTestMustControl(t, h, "draft_effort", actionModelSwitch, map[string]any{"option_id": "claude-sonnet-4.5"})
+	if draftTestCurrent(c, "current_model") != "claude-sonnet-4.5" || draftTestCurrent(c, "current_reasoning") != "high" ||
+		!slices.Contains(draftTestIDs(c, draftControlsActionsKey), actionReasoningSwitch) {
+		t.Fatalf("明确选择目录的当前模型时应保留已选的推理强度并继续提供推理强度控件，实际为 %v", c)
+	}
+
+	// 换到另一个模型：清除已选的推理强度，省略推理强度的选项、当前值与切换动作。
+	c = draftTestMustControl(t, h, "draft_effort", actionModelSwitch, map[string]any{"option_id": "claude-haiku-4.5"})
+	draftTestNoKeys(t, c, "reasoning_options", "current_reasoning")
+	if got, want := draftTestIDs(c, draftControlsActionsKey), []string{actionModelSwitch, actionPermissionSwitch}; !slices.Equal(got, want) {
+		t.Fatalf("换到另一个模型后 actions 应为 %v，实际为 %v", want, got)
+	}
+	if sel := draftTestSelection(h, "draft_effort"); sel.Model != "claude-haiku-4.5" || sel.EffortLevel != "" {
+		t.Fatalf("换到另一个模型后应清除已选的推理强度，实际选择为 %+v", sel)
+	}
+	draftTestStale(t, h, "draft_effort", actionReasoningSwitch, map[string]any{"option_id": "low"})
+	if sel := draftTestSelection(h, "draft_effort"); sel.Model != "claude-haiku-4.5" || sel.EffortLevel != "" {
+		t.Fatalf("被拒绝的 reasoning.switch 不应改变选择，实际为 %+v", sel)
+	}
+
+	// 切回目录的当前模型：再次提供推理强度；之前的选择已清除，不显示当前值。
+	c = draftTestMustControl(t, h, "draft_effort", actionModelSwitch, map[string]any{"option_id": "claude-sonnet-4.5"})
+	if got := draftTestIDs(c, "reasoning_options"); !slices.Equal(got, []string{"low", "medium", "high"}) {
+		t.Fatalf("切回目录的当前模型后应再次提供推理强度，实际为 %v", got)
+	}
+	draftTestNoKeys(t, c, "current_reasoning")
+	draftTestMustControl(t, h, "draft_effort", actionModelSwitch, map[string]any{"option_id": "claude-haiku-4.5"})
+	draftTestNoRequests(t, h, mark, "openDraft 与 controlDraft ")
+
+	// 最近一次目录换成当前模型为 claude-haiku-4.5 的会话：草稿明确选择的模型就是新目录的当前模型，提供它的推理强度。
+	draftTestPrimeCatalog(t, h, draftTestEffortHaiku)
+	mark = h.mark()
+	res = draftTestOpen(t, h, "draft_effort", cwd)
+	if got := draftTestIDs(res.Controls, "reasoning_options"); !slices.Equal(got, []string{"low", "medium"}) {
+		t.Fatalf("有效模型等于最近一次目录的当前模型 claude-haiku-4.5 时应提供它的推理强度，实际为 %v", got)
+	}
+	draftTestNoKeys(t, res.Controls, "current_reasoning")
+	c = draftTestMustControl(t, h, "draft_effort", actionReasoningSwitch, map[string]any{"option_id": "medium"})
+	if got := draftTestCurrent(c, "current_reasoning"); got != "medium" {
+		t.Fatalf("reasoning.switch 之后 current_reasoning 应为 medium，实际为 %q", got)
+	}
+	draftTestNoRequests(t, h, mark, "openDraft 与 controlDraft ")
+
+	// 最近一次目录换成当前模型为 auto 的会话：目录没有 effortLevel 配置项，没有选择模型的草稿同样不提供推理强度。
+	draftTestPrimeCatalog(t, h, draftTestEffortAuto)
+	mark = h.mark()
+	res = draftTestOpen(t, h, "draft_effort_auto", cwd)
+	draftTestNoKeys(t, res.Controls, "reasoning_options", "current_reasoning")
+	if got := draftTestIDs(res.Controls, draftControlsActionsKey); slices.Contains(got, actionReasoningSwitch) {
+		t.Fatalf("目录没有 effortLevel 时 actions 不应含 reasoning.switch，实际为 %v", got)
+	}
+	draftTestStale(t, h, "draft_effort_auto", actionReasoningSwitch, map[string]any{"option_id": "low"})
+	draftTestNoRequests(t, h, mark, "openDraft 与 controlDraft ")
 }

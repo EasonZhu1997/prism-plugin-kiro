@@ -1,7 +1,7 @@
 package adapter
 
 // 本文件实现草稿流程与新建会话：adapter.openDraft、controlDraft 的处理函数、adapter.startDraftWithMessage 与
-// adapter.startSessionWithMessage（任务 24.1；设计 PluginBridge Method Map、Detail_Snapshot 与 Session Lease Release；
+// adapter.startSessionWithMessage（任务 24.1；设计 PluginBridge Method Map、Detail_Snapshot、Session Lease Release 与 D11；
 // 需求 9.6、12.1–12.14）。
 //
 // 草稿只存在于插件内存中（draftState）：openDraft 登记 DraftID、Cwd、创建时间与用户明确的选择，不发 ACP 请求，也不创建
@@ -9,21 +9,33 @@ package adapter
 // 目录，省略全部选项与切换动作）与草稿当前的选择生成，Vibe/Spec 的 plan_mode 与 Detail_Snapshot 用同一份映射（D4）。
 // controlDraft 只接受目录中存在的目标，plan.set 记为 planModeTarget 映射后的 modeId；用户没有选择的项不出现在 _meta.kiro 中。
 //
+// 推理强度按模型公布（Kiro CLI 3.7.1 实测：当前模型支持时 configOptions 才有 effortLevel），而最近一次目录随任何会话的
+// config_option_update 变化，其中的 effortLevel 只说明那份目录的当前模型有哪些取值。因此（D11）：
+//   - 草稿的有效模型是用户在草稿中明确选择的模型，没有选择时为最近一次目录的当前模型。只有有效模型等于最近一次目录的
+//     当前模型、且这份目录有 effortLevel 配置项时，草稿才提供推理强度的选项、当前值与 reasoning.switch（draftEffortOffered）；
+//     不提供时 reasoning.switch 返回 control_target_stale:。
+//   - 草稿的模型切换到另一个模型时，清除草稿中已选的推理强度。
+//   - session/new 的 _meta.kiro 只带明确选择的 modeId 与 modelId（这两个已实测会被接受），从不带 effortLevel；选择的推理
+//     强度在 session/new 之后、首条消息之前应用（下面的第 4 步）。
+//
 // 新建会话（两个 start 方法共用 draftLaunch）以 a.responseDeadline（28 秒，在注入的时钟上计时）为整个调用的期限，依次：
 //  1. 校验：Cwd 为空、不是绝对路径或目录不存在时返回参数错误；首条消息经 attachmentPrompt 校验与组装。都在任何 ACP 请求
 //     之前完成，不合格时不调用 session/new（需求 12.12、10.10、11.3–11.6）。
-//  2. SessionManager.NewSession：_meta.kiro 只带草稿中明确选择的 modeId、modelId 与 effortLevel（需求 12.5）。返回的使用
-//     计数从 session/new 开始由本次调用持有（需求 9.6）。新会话经 rememberSession 记下 cwd、暂定标题（首条消息的第一行）与
-//     来源 local，之后 cachedSession 能查到，事件的 native_session 与 session_hint 也有工作目录与标题。
+//  2. SessionManager.NewSession：_meta.kiro 只带草稿中明确选择的 modeId 与 modelId（需求 12.5、D11）。返回的使用计数从
+//     session/new 开始由本次调用持有（需求 9.6）。新会话经 rememberSession 记下 cwd、暂定标题（首条消息的第一行）与来源
+//     local，之后 cachedSession 能查到，事件的 native_session 与 session_hint 也有工作目录与标题。
 //  3. 草稿选择了权限时，以 configId 为 autopilot 的 session/set_config_option 应用（需求 12.13）；失败时不发首条消息，释放
 //     计数（计数归零即 session/close），返回中文错误（需求 12.14：避免在用户不知情时以 Autopilot 执行工具）。
-//  4. promptAndAwaitAck 发出首条消息并等待受理（需求 12.6–12.8），随后释放第 2 步的计数：Turn 另有自己的计数，会话在首个
+//  4. 草稿选择了推理强度、且新会话的目录有 effortLevel 并包含该值时，以 configId 为 effortLevel 的
+//     session/set_config_option 应用（draftApplyEffort，D11）。推理强度不是安全设置：新会话不支持该值或应用失败时只记一条
+//     中文警告日志，首条消息照常发送。
+//  5. promptAndAwaitAck 发出首条消息并等待受理（需求 12.6–12.8），随后释放第 2 步的计数：Turn 另有自己的计数，会话在首个
 //     Turn 结束后关闭；首条消息没能发出时计数随即归零，会话立即关闭（设计 Session Lease Release）。
 //
 // 幂等（需求 12.9、12.10）：草稿在 session/new 成功之后绑定首条消息（PrismMessageID 与正文摘要 draftDigest）。之后同一
 // 草稿的调用：同一条首条消息且已发出时不发任何请求，只按 Turn 是否已受理返回最新的可见性；同一条首条消息但没能发出（权限
-// 应用失败、prompt 被拒或期限内没能写出）时以 session/list 记录的 cwd 重新加载该会话、再次应用权限后发送；不同的首条消息
-// 返回 draft_stale。草稿不存在或创建超过 a.draftTTL（30 分钟）同样返回 draft_stale。startSessionWithMessage 按
+// 应用失败、prompt 被拒或期限内没能写出）时以 session/list 记录的 cwd 重新加载该会话、再次应用权限与推理强度后发送；不同的
+// 首条消息返回 draft_stale。草稿不存在或创建超过 a.draftTTL（30 分钟）同样返回 draft_stale。startSessionWithMessage 按
 // PrismMessageID、Cwd 与正文摘要记录同样的进度，Hub 以同一条首条消息重试时复用已建会话与已发消息，不会建出第二个会话。
 // 同一草稿（或同一条首条消息）的并发调用由每条记录的新建锁依次执行，锁覆盖整个新建流程；draftState.mu 只在读写记录时
 // 短暂持有，持有期间不调用其他组的函数，也不发 ACP 请求。
@@ -85,8 +97,11 @@ const (
 	draftLogNewFailed        redact.Message = "新建 Kiro 会话失败"
 	draftLogReopenFailed     redact.Message = "重新打开新建的 Kiro 会话失败，首条消息没有发送"
 	draftLogPermissionFailed redact.Message = "应用草稿中的权限选择失败，首条消息没有发送，已释放新建的会话"
-	draftLogNotSent          redact.Message = "新建会话的首条消息没有发出，已释放该会话"
-	draftLogStarted          redact.Message = "已新建 Kiro 会话并发出首条消息"
+	// 推理强度不是安全设置，下面两种情况都照常发送首条消息（D11）；推理强度的取值放在 effort_level 字段。
+	draftLogEffortUnsupported redact.Message = "新会话不支持草稿中选择的推理强度，未应用，首条消息照常发送"
+	draftLogEffortFailed      redact.Message = "应用草稿中选择的推理强度失败，首条消息照常发送"
+	draftLogNotSent           redact.Message = "新建会话的首条消息没有发出，已释放该会话"
+	draftLogStarted           redact.Message = "已新建 Kiro 会话并发出首条消息"
 )
 
 // draftState 是草稿组的状态：按 DraftID 的草稿，以及 startSessionWithMessage 的幂等记录（按 draftStartKey）。mu 保护
@@ -171,23 +186,28 @@ func (s *draftState) open(id, cwd string, now time.Time, ttl time.Duration) (str
 	return cwd, controlSelection{}, draftOK
 }
 
-// control 在草稿 id 尚未开始时以 apply 修改它的选择（apply 为 nil 时不修改），返回草稿的 Cwd 与修改后的选择。
-func (s *draftState) control(id string, now time.Time, ttl time.Duration, apply func(*controlSelection)) (string, controlSelection, draftProblem) {
+// control 在草稿 id 尚未开始时以 apply 修改它的选择（apply 为 nil 时不修改），返回草稿的 Cwd 与修改后的选择。apply 在
+// 选择的副本上修改，返回错误时选择保持不变，错误作为最后一个返回值交给调用方；草稿不能使用时不调用 apply。
+func (s *draftState) control(id string, now time.Time, ttl time.Duration, apply func(*controlSelection) error) (string, controlSelection, draftProblem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, p := s.draftLocked(id, now, ttl)
 	switch {
 	case p != draftOK:
-		return "", controlSelection{}, p
+		return "", controlSelection{}, p, nil
 	case e.start != nil:
-		return "", controlSelection{}, draftStarted
+		return "", controlSelection{}, draftStarted, nil
 	case e.busy:
-		return "", controlSelection{}, draftBusy
+		return "", controlSelection{}, draftBusy, nil
 	}
 	if apply != nil {
-		apply(&e.sel)
+		next := e.sel
+		if err := apply(&next); err != nil {
+			return e.cwd, e.sel, draftOK, err
+		}
+		e.sel = next
 	}
-	return e.cwd, e.sel, draftOK
+	return e.cwd, e.sel, draftOK, nil
 }
 
 // lookupDraft 返回仍有效的草稿 id。
@@ -299,12 +319,13 @@ func (a *Adapter) OpenDraft(ctx context.Context, req pluginbridge.DraftOpenReque
 	if p != draftOK {
 		return pluginbridge.DraftOpenResult{}, a.draftProblemError(p)
 	}
-	return pluginbridge.DraftOpenResult{DraftID: id, Cwd: cwd, Controls: a.draftControls(sel), DraftFingerprint: id}, nil
+	cat, _ := a.sm.LatestCatalog()
+	return pluginbridge.DraftOpenResult{DraftID: id, Cwd: cwd, Controls: draftControls(cat, sel), DraftFingerprint: id}, nil
 }
 
-// StartDraftWithMessage 实现 adapter.startDraftWithMessage（需求 12.5–12.10、12.13、12.14、9.6）：以草稿的 Cwd 新建会话，
-// _meta.kiro 只带草稿中明确选择的 modeId、modelId 与 effortLevel，选择了权限时在首条消息之前应用，再发出首条消息（流程与
-// 幂等规则见文件开头）。返回新会话的 NativeSession、回执与可见性：受理时 Visible 为 true；期限内没有受理时 Visible 为 false，
+// StartDraftWithMessage 实现 adapter.startDraftWithMessage（需求 12.5–12.10、12.13、12.14、9.6，D11）：以草稿的 Cwd 新建
+// 会话，_meta.kiro 只带草稿中明确选择的 modeId 与 modelId，选择了权限与推理强度时在首条消息之前应用，再发出首条消息（流程
+// 与幂等规则见文件开头）。返回新会话的 NativeSession、回执与可见性：受理时 Visible 为 true；期限内没有受理时 Visible 为 false，
 // Turn 继续跟踪。草稿不存在、创建超过 a.draftTTL 或已用不同的首条消息开始时返回 draft_stale；DraftID 或 PrismMessageID 为空、
 // Cwd 无效、消息不合格时返回参数错误，都不调用 session/new。
 func (a *Adapter) StartDraftWithMessage(ctx context.Context, req pluginbridge.StartDraftWithMessageRequest) (pluginbridge.StartSessionWithMessageResult, error) {
@@ -367,10 +388,12 @@ func (a *Adapter) StartSessionWithMessage(ctx context.Context, req pluginbridge.
 	return a.draftLaunch(ctx, e, a.drafts.claimStart(e), req.Message)
 }
 
-// controlDraftAction 执行草稿的 model.switch、reasoning.switch、permission.switch 与 plan.set（需求 12.3、12.4），由
+// controlDraftAction 执行草稿的 model.switch、reasoning.switch、permission.switch 与 plan.set（需求 12.3、12.4，D11），由
 // control.go 的 ControlDraft 分发调用（action 已规范化）：目标值（targetOptionID、targetEnabled）在最近一次 Option_Catalog
-// 中时记录选择（plan.set 记为 planModeTarget 映射后的 modeId）并返回更新后的控件，否则返回 staleTarget 并保持原选择；
-// 草稿不存在、已过期或已经开始时返回 draftStale，正在新建会话时返回不含 draft_stale 的中文错误。不发 ACP 请求。
+// 中时记录选择（plan.set 记为 planModeTarget 映射后的 modeId）并返回按同一份目录生成的控件，否则返回 staleTarget 并保持原
+// 选择。model.switch 换到另一个模型时一并清除已选的推理强度；草稿此刻不提供推理强度时 reasoning.switch 返回 staleTarget
+// （draftTarget）。草稿不存在、已过期或已经开始时返回 draftStale，正在新建会话时返回不含 draft_stale 的中文错误。不发 ACP
+// 请求。
 func (a *Adapter) controlDraftAction(ctx context.Context, req pluginbridge.DraftControlRequest, action string) (pluginbridge.DraftControlResult, error) {
 	id := strings.TrimSpace(req.DraftID)
 	if id == "" {
@@ -378,20 +401,22 @@ func (a *Adapter) controlDraftAction(ctx context.Context, req pluginbridge.Draft
 	}
 	cat, _ := a.sm.LatestCatalog()
 	apply, targetErr := draftTarget(cat, action, req.Target)
-	cwd, sel, p := a.drafts.control(id, a.now(), a.draftTTL, apply)
-	if p != draftOK {
+	cwd, sel, p, applyErr := a.drafts.control(id, a.now(), a.draftTTL, apply)
+	switch {
+	case p != draftOK:
 		return pluginbridge.DraftControlResult{}, a.draftProblemError(p)
-	}
-	if targetErr != nil {
+	case targetErr != nil:
 		return pluginbridge.DraftControlResult{}, targetErr
+	case applyErr != nil:
+		return pluginbridge.DraftControlResult{}, applyErr
 	}
-	return pluginbridge.DraftControlResult{DraftID: id, Cwd: cwd, Controls: a.draftControls(sel)}, nil
+	return pluginbridge.DraftControlResult{DraftID: id, Cwd: cwd, Controls: draftControls(cat, sel)}, nil
 }
 
 // ---- 新建流程 ----
 
 // draftLaunch 在持有 e 的新建锁时完成新建会话的其余步骤（见文件开头）：首条消息已经发出时不发请求，只返回最新的可见性；
-// 否则组装首条消息、取得会话的使用计数（draftOpenSession）、按需应用权限，再发出首条消息并释放计数。
+// 否则组装首条消息、取得会话的使用计数（draftOpenSession）、按需应用权限与推理强度，再发出首条消息并释放计数。
 func (a *Adapter) draftLaunch(ctx context.Context, e *draftEntry, st *draftStart, msg pluginbridge.InboundMessage) (pluginbridge.StartSessionWithMessageResult, error) {
 	if st.turn != nil {
 		return a.draftResult(st), nil
@@ -412,6 +437,9 @@ func (a *Adapter) draftLaunch(ctx context.Context, e *draftEntry, st *draftStart
 			return pluginbridge.StartSessionWithMessageResult{}, fmt.Errorf("%w；%s", a.mapError(err, what), draftMsgNotSent)
 		}
 	}
+	if value := st.sel.EffortLevel; value != "" {
+		a.draftApplyEffort(ctx, st.sessionID, value)
+	}
 	receipt, turn, err := a.promptAndAwaitAck(ctx, st.sessionID, cwd, prompt)
 	a.draftRelease(ctx, lease)
 	if err != nil {
@@ -426,7 +454,8 @@ func (a *Adapter) draftLaunch(ctx context.Context, e *draftEntry, st *draftStart
 }
 
 // draftOpenSession 为首条消息取得会话的使用计数，返回计数与发送 prompt 时使用的 cwd：
-//   - 还没有会话时以 st 的 Cwd 与明确选择调用 session/new，新会话经 rememberSession 记下，草稿随之绑定这条首条消息；
+//   - 还没有会话时以 st 的 Cwd 与明确选择的模式和模型调用 session/new（推理强度不经 session/new 传入，D11），新会话经
+//     rememberSession 记下，草稿随之绑定这条首条消息；
 //   - 会话已经建好（之前首条消息没能发出，会话已关闭）时，以 session/list 记录的 cwd（sessionRecord，新会话出现在列表中
 //     之前为 rememberSession 记下的 cwd）重新加载（需求 9.3）。
 func (a *Adapter) draftOpenSession(ctx context.Context, e *draftEntry, st *draftStart, text string) (*kiro.SessionLease, string, error) {
@@ -442,11 +471,12 @@ func (a *Adapter) draftOpenSession(ctx context.Context, e *draftEntry, st *draft
 		}
 		return lease, cwd, nil
 	}
+	// _meta.kiro 只带 modeId 与 modelId：Kiro 如何响应 session/new 中的 effortLevel 没有实测，选择的推理强度由
+	// draftApplyEffort 在会话建好之后应用（D11）。
 	cfg, lease, err := a.sm.NewSession(ctx, kiro.NewSessionParams{
-		Cwd:         st.cwd,
-		ModeID:      st.sel.Mode,
-		ModelID:     st.sel.Model,
-		EffortLevel: st.sel.EffortLevel,
+		Cwd:     st.cwd,
+		ModeID:  st.sel.Mode,
+		ModelID: st.sel.Model,
 	})
 	if err != nil {
 		a.log.Warn(draftLogNewFailed, errField(err))
@@ -483,6 +513,21 @@ func (a *Adapter) draftRelease(ctx context.Context, lease *kiro.SessionLease) {
 	}
 }
 
+// draftApplyEffort 在首条消息之前应用草稿中选择的推理强度 value（D11）：新会话此刻的目录（a.sm.Catalog，取自 session/new 或
+// 重新加载的响应）有 effortLevel 配置项且含 value 时，以 configId 为 effortLevel 的 session/set_config_option 应用。推理强度
+// 不是安全设置：新会话不支持该值时不调用，应用失败时不重试，两种情况都只记一条中文警告日志（不含消息正文），调用方照常发送
+// 首条消息（与权限不同，需求 12.14 只针对权限）。
+func (a *Adapter) draftApplyEffort(ctx context.Context, sessionID, value string) {
+	cat, _ := a.sm.Catalog(sessionID)
+	if !draftOffers(cat.EffortLevel, value) {
+		a.log.Warn(draftLogEffortUnsupported, redact.String("session_id", sessionID), redact.String("effort_level", value))
+		return
+	}
+	if err := a.client.SetConfigOption(ctx, sessionID, kiro.ConfigIDEffortLevel, value); err != nil {
+		a.log.Warn(draftLogEffortFailed, redact.String("session_id", sessionID), redact.String("effort_level", value), errField(err))
+	}
+}
+
 // draftResult 返回已发出首条消息的新建结果：NativeSession 取会话记录（cachedSession，没有时用 st 的 Cwd），回执与
 // VisibilityResult 的 Visible 都取 Turn 此刻是否已受理（需求 12.6、12.8、12.9）。首条消息没有单独的标记，Marker 取
 // PrismMessageID，不回显正文；没有受理时 FailureReason 说明原因（Turn 已在受理之前结束时附它的中文原因）。
@@ -514,22 +559,49 @@ func (a *Adapter) draftResult(st *draftStart) pluginbridge.StartSessionWithMessa
 
 // ---- 本文件的辅助 ----
 
-// draftControls 返回草稿控件：catalogControls 以最近一次 Option_Catalog（尚无目录时为零值目录）与草稿的选择 sel 生成的
-// 字段（model_options、current_model、reasoning_options、current_reasoning、permission_options、current_permission、
+// draftControls 返回草稿控件：catalogControls 以 cat（最近一次 Option_Catalog，尚无目录时为零值目录）与草稿的选择 sel 生成
+// 的字段（model_options、current_model、reasoning_options、current_reasoning、permission_options、current_permission、
 // plan_mode），以及 actions 键下的切换动作。目录缺少的类别连同其切换动作一并省略；sel 中为空的项不显示当前值，Mode 为空时
-// plan_mode.enabled 为 false（需求 12.1、12.2）。只读内存。
-func (a *Adapter) draftControls(sel controlSelection) map[string]any {
-	cat, _ := a.sm.LatestCatalog()
+// plan_mode.enabled 为 false（需求 12.1、12.2）。草稿此刻不提供推理强度时（draftEffortOffered 为 false，D11），先从 cat 的
+// 副本中去掉 effortLevel 配置项再生成，reasoning_options、current_reasoning 与 reasoning.switch 因此都不出现。纯函数。
+func draftControls(cat kiro.OptionCatalog, sel controlSelection) map[string]any {
+	if !draftEffortOffered(cat, sel) {
+		cat.EffortLevel = nil
+	}
 	controls, actions := catalogControls(cat, sel)
 	controls[draftControlsActionsKey] = actions
 	return controls
 }
 
-// draftTarget 校验 controlDraft 的目标（需求 12.3、12.4），返回记录选择的函数：plan.set 的 target.enabled 经 planModeTarget
-// 映射为 modeId，目录中没有对应模式时返回 staleTarget，没有布尔值 enabled 时返回参数错误；其余动作的 target.option_id
-// 必须是目录中对应配置项（model、effortLevel 或 autopilot）的取值，否则返回 staleTarget（目录缺少该配置项时同样）。
+// draftEffectiveModel 返回草稿的有效模型（D11）：用户在草稿中明确选择的模型，没有选择时为目录 cat 的当前模型。
+func draftEffectiveModel(cat kiro.OptionCatalog, sel controlSelection) string {
+	if sel.Model != "" {
+		return sel.Model
+	}
+	return draftCurrentModel(cat)
+}
+
+// draftCurrentModel 返回目录 cat 的当前模型（model 配置项的 currentValue）；目录没有模型配置项时为空串。
+func draftCurrentModel(cat kiro.OptionCatalog) string {
+	if cat.Model == nil {
+		return ""
+	}
+	return cat.Model.CurrentValue
+}
+
+// draftEffortOffered 报告草稿此刻是否提供推理强度（D11）：目录 cat 有 effortLevel 配置项，且草稿的有效模型就是这份目录的
+// 当前模型。effortLevel 的取值只属于目录的当前模型，其他模型是否支持推理强度、支持哪些取值，插件在切换之前无从得知。
+func draftEffortOffered(cat kiro.OptionCatalog, sel controlSelection) bool {
+	return cat.EffortLevel != nil && draftEffectiveModel(cat, sel) == draftCurrentModel(cat)
+}
+
+// draftTarget 校验 controlDraft 的目标（需求 12.3、12.4，D11），返回在草稿当前选择上记录该选择的函数：plan.set 的
+// target.enabled 经 planModeTarget 映射为 modeId，目录中没有对应模式时返回 staleTarget，没有布尔值 enabled 时返回参数错误；
+// 其余动作的 target.option_id 必须是目录中对应配置项（model、effortLevel 或 autopilot）的取值，否则返回 staleTarget（目录
+// 缺少该配置项时同样）。返回的函数按草稿当前的选择继续判断：model.switch 的目标不是草稿此刻的有效模型时一并清除已选的推理
+// 强度；草稿此刻不提供推理强度（draftEffortOffered 为 false）时 reasoning.switch 返回 staleTarget，选择不变。
 // 纯函数，不读写草稿。
-func draftTarget(cat kiro.OptionCatalog, action string, target any) (func(*controlSelection), error) {
+func draftTarget(cat kiro.OptionCatalog, action string, target any) (func(*controlSelection) error, error) {
 	if action == actionPlanSet {
 		enabled, ok := targetEnabled(target)
 		if !ok {
@@ -539,7 +611,10 @@ func draftTarget(cat kiro.OptionCatalog, action string, target any) (func(*contr
 		if !ok {
 			return nil, staleTarget("Kiro 没有公布%s，无法在草稿中选择", draftPlanModeName(enabled))
 		}
-		return func(sel *controlSelection) { sel.Mode = mode }, nil
+		return func(sel *controlSelection) error {
+			sel.Mode = mode
+			return nil
+		}, nil
 	}
 	configID, _ := switchConfigID(action)
 	value := targetOptionID(target)
@@ -548,11 +623,27 @@ func draftTarget(cat kiro.OptionCatalog, action string, target any) (func(*contr
 	}
 	switch configID {
 	case kiro.ConfigIDModel:
-		return func(sel *controlSelection) { sel.Model = value }, nil
+		return func(sel *controlSelection) error {
+			if value != draftEffectiveModel(cat, *sel) {
+				sel.EffortLevel = ""
+			}
+			sel.Model = value
+			return nil
+		}, nil
 	case kiro.ConfigIDEffortLevel:
-		return func(sel *controlSelection) { sel.EffortLevel = value }, nil
+		return func(sel *controlSelection) error {
+			if !draftEffortOffered(cat, *sel) {
+				return staleTarget("Kiro 没有公布草稿所选模型“%s”的推理强度，%s 的目标“%s”不可用，请在新会话建好后再切换推理强度",
+					truncateText(sel.Model, 100), action, truncateText(value, 100))
+			}
+			sel.EffortLevel = value
+			return nil
+		}, nil
 	default:
-		return func(sel *controlSelection) { sel.Autopilot = value }, nil
+		return func(sel *controlSelection) error {
+			sel.Autopilot = value
+			return nil
+		}, nil
 	}
 }
 

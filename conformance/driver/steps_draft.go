@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/EasonZhu1997/prism-plugin-kiro/conformance/fakeacp"
 )
 
 // switchActions 是控件的切换动作。
@@ -187,8 +189,44 @@ func (d *driver) stepWaitA(c *checker) error {
 	return nil
 }
 
-// 覆盖：需求 12.1、12.3、12.5、12.13、9.6（有 Option_Catalog 后的草稿控件与 controlDraft；session/new 的 _meta.kiro
-// 只含明确选择；权限在首条消息之前以 autopilot 应用；首个 Turn 结束后关闭会话）。
+// chooseDraft 以 controlDraft 记录草稿 draftID 的一项选择并核对返回的控件（需求 12.3）：field 为 plan_mode 时核对
+// plan_mode.enabled 为 true，否则核对 field 的当前值为 want。返回更新后的控件；请求失败时记入 c 并返回 nil。
+func (d *driver) chooseDraft(c *checker, draftID, action string, target obj, field, want string) obj {
+	resp, err := d.controlDraft(draftID, action, target)
+	if err != nil || !resp.OK {
+		c.fail("controlDraft %s（目标 %s）应成功（需求 12.3）：%v %s", action, jsonText(target), err, resp.errText())
+		return nil
+	}
+	body, err := decodeObj(resp.Payload)
+	if err != nil {
+		c.fail("controlDraft %s：%v", action, err)
+		return nil
+	}
+	got := asObj(body["controls"])
+	if field == "plan_mode" {
+		c.check(planEnabled(got), "controlDraft plan.set 后草稿的 plan_mode.enabled 应为 true：%s", jsonText(got["plan_mode"]))
+		return got
+	}
+	c.check(optKey(got[field]) == want, "controlDraft %s 后草稿的 %s 应为 %s，实际为 %s", action, field, want, jsonText(got[field]))
+	return got
+}
+
+// newSessionKiroMeta 返回 mark 之后唯一一次 session/new 请求的 _meta.kiro（没有时为空对象）；次数不是 1 时记入 c 并返回 nil。
+func newSessionKiroMeta(c *checker, log *fakeacp.Log, m recMark) obj {
+	news := requestsSince(log, m, "session/new", "")
+	if !c.check(len(news) == 1, "startDraftWithMessage 应调用一次 session/new，实际 %d 次", len(news)) {
+		return nil
+	}
+	if kiro := asObj(asObj(params(news[0])["_meta"])["kiro"]); kiro != nil {
+		return kiro
+	}
+	return obj{}
+}
+
+// 覆盖：需求 12.1、12.3、12.5、12.13、9.6 与设计 D11（有 Option_Catalog 后的草稿控件与 controlDraft：草稿 B 保持目录的当前
+// 模型，只选择推理强度、权限与 plan.set，session/new 的 _meta.kiro 只含明确选择的 modeId，不传 modelId 与 effortLevel，权限与
+// 推理强度在 session/new 之后、首条消息之前以 session/set_config_option 应用；草稿 C 见 draftOtherModel；首个 Turn 结束后
+// 关闭会话）。
 func (d *driver) stepDraftSelections(c *checker) error {
 	m := d.recMark()
 	res, err := d.openDraft(draftB)
@@ -199,7 +237,9 @@ func (d *driver) stepDraftSelections(c *checker) error {
 	models := controls["model_options"]
 	c.check(sameStrings(optionKeys(models), d.catalogModels()), "草稿控件的 model_options 应为目录中的模型 %v（需求 12.1），实际为 %v", d.catalogModels(), optionKeys(models))
 	levels := d.effortLevels(modelDefault)
-	c.check(sameStrings(optionKeys(controls["reasoning_options"]), levels), "草稿控件的 reasoning_options 应为 %v，实际为 %v", levels, optionKeys(controls["reasoning_options"]))
+	c.check(sameStrings(optionKeys(controls["reasoning_options"]), levels), "没有选择模型时草稿控件的 reasoning_options 应为目录当前模型 %s 的 %v（D11），实际为 %v",
+		modelDefault, levels, optionKeys(controls["reasoning_options"]))
+	c.check(actionIDs(controls)["reasoning.switch"], "没有选择模型时草稿控件应提供 reasoning.switch 动作（D11）：%s", jsonText(controls["actions"]))
 	perms := optionKeys(controls["permission_options"])
 	c.check(sameStrings(perms, []string{"on", "off"}), "草稿控件的 permission_options 应为 on 与 off，实际为 %v", perms)
 	plan, hasPlan := planAction(controls)
@@ -212,28 +252,10 @@ func (d *driver) stepDraftSelections(c *checker) error {
 		return errStop
 	}
 
-	choose := func(action string, target obj, field, want string) {
-		resp, err := d.controlDraft(draftB, action, target)
-		if err != nil || !resp.OK {
-			c.fail("controlDraft %s（目标 %s）应成功（需求 12.3）：%v %s", action, jsonText(target), err, resp.errText())
-			return
-		}
-		body, err := decodeObj(resp.Payload)
-		if err != nil {
-			c.fail("controlDraft %s：%v", action, err)
-			return
-		}
-		got := asObj(body["controls"])
-		if field == "plan_mode" {
-			c.check(planEnabled(got), "controlDraft plan.set 后草稿的 plan_mode.enabled 应为 true：%s", jsonText(got["plan_mode"]))
-			return
-		}
-		c.check(optKey(got[field]) == want, "controlDraft %s 后草稿的 %s 应为 %s，实际为 %s", action, field, want, jsonText(got[field]))
-	}
-	choose("model.switch", optTarget(findOption(models, modelOther)), "current_model", modelOther)
-	choose("reasoning.switch", optTarget(findOption(controls["reasoning_options"], "high")), "current_reasoning", "high")
-	choose("permission.switch", optTarget(findOption(controls["permission_options"], "off")), "current_permission", "off")
-	choose("plan.set", plan, "plan_mode", "")
+	// 保持目录的当前模型，只选择推理强度、权限与 plan.set。
+	d.chooseDraft(c, draftB, "reasoning.switch", optTarget(findOption(controls["reasoning_options"], "high")), "current_reasoning", "high")
+	d.chooseDraft(c, draftB, "permission.switch", optTarget(findOption(controls["permission_options"], "off")), "current_permission", "off")
+	d.chooseDraft(c, draftB, "plan.set", plan, "plan_mode", "")
 	d.expectNotLoaded(c, "", m, "openDraft 与 controlDraft")
 	if c.failed() {
 		return errStop
@@ -249,22 +271,26 @@ func (d *driver) stepDraftSelections(c *checker) error {
 	if err != nil {
 		return err
 	}
-	news := requestsSince(log, m, "session/new", "")
-	if c.check(len(news) == 1, "startDraftWithMessage 应调用一次 session/new，实际 %d 次", len(news)) {
-		kiro := asObj(asObj(params(news[0])["_meta"])["kiro"])
-		c.check(str(kiro["modeId"]) == "quick-spec" && str(kiro["modelId"]) == modelOther && str(kiro["effortLevel"]) == "high",
-			"session/new 的 _meta.kiro 应只传草稿中明确选择的 modeId（plan.set 映射为 quick-spec）、modelId 与 effortLevel（需求 12.5），实际为 %s", jsonText(kiro))
+	if kiro := newSessionKiroMeta(c, log, m); kiro != nil {
+		c.check(len(kiro) == 1 && str(kiro["modeId"]) == "quick-spec",
+			"session/new 的 _meta.kiro 应只含草稿中明确选择的 modeId（plan.set 映射为 quick-spec）：没有选择模型时不传 modelId，推理强度从不经 session/new 传入（需求 12.5、D11），实际为 %s", jsonText(kiro))
 	}
-	var autopilot int64 = -1
+	applied := map[string]int64{} // "configId=value" → 第一次请求的序号
 	for _, r := range requestsSince(log, m, "session/set_config_option", d.sidB) {
-		if p := params(r); str(p["configId"]) == "autopilot" && str(p["value"]) == "off" && autopilot < 0 {
-			autopilot = r.Seq
+		p := params(r)
+		key := str(p["configId"]) + "=" + str(p["value"])
+		if _, seen := applied[key]; !seen {
+			applied[key] = r.Seq
 		}
 	}
 	prompts := requestsSince(log, m, "session/prompt", d.sidB)
-	if c.check(autopilot >= 0, "草稿选择了权限 off，session/new 之后应以 configId 为 autopilot 的 session/set_config_option 应用（需求 12.13）") &&
-		c.check(len(prompts) == 1, "新会话应收到一次 session/prompt，实际 %d 次", len(prompts)) {
-		c.check(autopilot < prompts[0].Seq, "权限应在发送首条消息之前应用（需求 12.13）")
+	if c.check(len(prompts) == 1, "新会话应收到一次 session/prompt，实际 %d 次", len(prompts)) {
+		before := func(key string) bool {
+			seq, ok := applied[key]
+			return ok && seq < prompts[0].Seq
+		}
+		c.check(before("autopilot=off"), "草稿选择了权限 off，应在 session/new 之后、首条消息之前以 configId 为 autopilot 的 session/set_config_option 应用（需求 12.13）")
+		c.check(before("effortLevel=high"), "草稿选择了推理强度 high 且新会话的模型支持它，应在 session/new 之后、首条消息之前以 configId 为 effortLevel 的 session/set_config_option 应用（D11）")
 	}
 	term, err := d.waitRun(session, runID, 60*time.Second)
 	if err != nil {
@@ -272,5 +298,55 @@ func (d *driver) stepDraftSelections(c *checker) error {
 	}
 	d.checkTerminal(c, term, "run.completed", "completed", runID, d.sidB)
 	d.expectReleased(c, d.sidB, m, "草稿 B 新建会话的首个 Turn 结束后")
+	if c.failed() {
+		return errStop
+	}
+	return d.draftOtherModel(c, models, controls["reasoning_options"])
+}
+
+// draftOtherModel 验证草稿换到另一个模型后清除并省略推理强度（设计 D11）：草稿 C 先在目录的当前模型上选择推理强度，再换到
+// modelOther，返回的控件省略 reasoning_options、current_reasoning 与 reasoning.switch，reasoning.switch 返回
+// control_target_stale；开始之后 session/new 的 _meta.kiro 只含 modelId，新会话不调用 session/set_config_option。
+// models 与 levels 是草稿 B 打开时的模型与推理强度选项。
+func (d *driver) draftOtherModel(c *checker, models, levels any) error {
+	m := d.recMark()
+	if _, err := d.openDraft(draftC); err != nil {
+		return err
+	}
+	d.chooseDraft(c, draftC, "reasoning.switch", optTarget(findOption(levels, "low")), "current_reasoning", "low")
+	got := d.chooseDraft(c, draftC, "model.switch", optTarget(findOption(models, modelOther)), "current_model", modelOther)
+	for _, k := range []string{"reasoning_options", "current_reasoning"} {
+		c.check(!nonEmpty(got[k]), "草稿换到另一个模型后应省略 %s（D11），实际为 %s", k, jsonText(got[k]))
+	}
+	c.check(!actionIDs(got)["reasoning.switch"], "草稿换到另一个模型后不应提供 reasoning.switch 动作（D11）：%s", jsonText(got["actions"]))
+	resp, err := d.controlDraft(draftC, "reasoning.switch", obj{"option_id": "high"})
+	c.check(err == nil && isStale(resp), "草稿换到另一个模型后 reasoning.switch 应返回以 control_target_stale: 开头的错误（D11）：%v %s", err, resp.errText())
+	d.expectNotLoaded(c, "", m, "草稿 C 的 openDraft 与 controlDraft")
+	if c.failed() {
+		return errStop
+	}
+
+	m = d.recMark()
+	session, runID, err := d.startDraft(c, draftC, "conformance-msg-c1", "请回复一句话")
+	if err != nil {
+		return err
+	}
+	sid := str(session["native_session_id"])
+	log, err := d.records()
+	if err != nil {
+		return err
+	}
+	if kiro := newSessionKiroMeta(c, log, m); kiro != nil {
+		c.check(len(kiro) == 1 && str(kiro["modelId"]) == modelOther,
+			"草稿 C 的 session/new 的 _meta.kiro 应只含明确选择的 modelId %s（换模型时已清除推理强度，需求 12.5、D11），实际为 %s", modelOther, jsonText(kiro))
+	}
+	c.check(len(requestsSince(log, m, "session/set_config_option", sid)) == 0,
+		"草稿 C 换模型时已清除推理强度，也没有选择权限，新会话不应调用 session/set_config_option（D11、需求 12.13）")
+	term, err := d.waitRun(session, runID, 60*time.Second)
+	if err != nil {
+		return err
+	}
+	d.checkTerminal(c, term, "run.completed", "completed", runID, sid)
+	d.expectReleased(c, sid, m, "草稿 C 新建会话的首个 Turn 结束后")
 	return nil
 }
