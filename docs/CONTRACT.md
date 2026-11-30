@@ -262,7 +262,7 @@ kiro-cli 发给客户端的入站请求（占位值）：
 
 通知，params 为 `{"sessionId"}`，没有响应。写出后 21 毫秒内对应的 session/prompt 以 `{"stopReason":"cancelled"}` 返回；在这之前到达 turn_completion（status 为 aborted，promptTurnSummaries 为空）与 turn_end（stopReason 为 cancelled）。cancel 之后没有再收到回复片段。
 
-**被中断的请求留在上下文中（3.7.1 冒烟实测）**：cancel 只结束当前 Turn，被中断的用户消息仍在会话上下文中，下一轮回复可能先补答它。冒烟测试中出现过一次：中断“逐条列出 1 到 400”的 Turn 之后，在同一会话发送带图片的新问题，模型先数完 1 到 400，才回答图片的颜色。run.completed 的 summary 只有回复的前 600 个字符，所以冒烟的图片场景改为按历史流中该 Turn 的完整回复判断。插件不改写会话上下文，这一行为写入 README 的已知限制。
+**被中断的请求留在上下文中（3.7.1 冒烟实测）**：cancel 只结束当前 Turn，被中断的用户消息仍在会话上下文中，下一轮回复可能先补答它。两轮冒烟测试中都出现过：中断“逐条列出 1 到 400”的 Turn 之后，在同一会话发送带图片的新问题，模型先数完 1 到 400，才回答图片的颜色。run.completed 的 summary 只有回复的前 600 个字符，所以冒烟的图片场景改为按历史流中该 Turn 的完整回复判断。插件不改写会话上下文，这一行为写入 README 的已知限制。
 
 夹具：`session_prompt_cancelled.json`（含 session/cancel 通知）。
 
