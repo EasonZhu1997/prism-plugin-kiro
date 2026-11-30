@@ -281,10 +281,10 @@ func (w wireSessionInfo) summary() SessionSummary {
 type NewSessionParams struct {
 	// Cwd 是新会话的工作目录（绝对路径，由调用方校验）。
 	Cwd string
-	// ModeID、ModelID 与 EffortLevel 是用户在草稿中明确选择的值，非空时才经 _meta.kiro 传入（需求 12.5）。
-	ModeID      string
-	ModelID     string
-	EffortLevel string
+	// ModeID 与 ModelID 是用户在草稿中明确选择的值，非空时才经 _meta.kiro 传入。session/new 从不传 effortLevel，
+	// 草稿中选择的推理强度由调用方在会话建好之后以 session/set_config_option 应用（需求 12.5、12.18）。
+	ModeID  string
+	ModelID string
 }
 
 // LoadSessionParams 是 SessionLoad 的参数。
@@ -620,7 +620,7 @@ type listSessionsResponse struct {
 	NextCursor string            `json:"nextCursor"`
 }
 
-// newSessionRequest 是 session/new 的参数；_meta.kiro 只带明确选择的值，都没有时省略 _meta。
+// newSessionRequest 是 session/new 的参数；_meta.kiro 只带明确选择的 modeId 与 modelId，都没有时省略 _meta。
 type newSessionRequest struct {
 	Cwd        string            `json:"cwd"`
 	McpServers []json.RawMessage `json:"mcpServers"` // 插件的 mcpServers 列表为空，编码为 []
@@ -632,9 +632,8 @@ type newSessionMeta struct {
 }
 
 type newSessionKiroMeta struct {
-	ModeID      string `json:"modeId,omitempty"`
-	ModelID     string `json:"modelId,omitempty"`
-	EffortLevel string `json:"effortLevel,omitempty"`
+	ModeID  string `json:"modeId,omitempty"`
+	ModelID string `json:"modelId,omitempty"`
 }
 
 // loadSessionRequest 是 session/load 的参数：session/list 记录的 cwd、空 mcpServers 与 _meta.kiro.replayLimit。

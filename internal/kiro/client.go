@@ -46,7 +46,7 @@ type Client interface {
 
 	// SessionList 不带 cwd 调用 session/list，沿 nextCursor 读完全部分页（需求 8.1）。
 	SessionList(ctx context.Context) ([]SessionSummary, error)
-	// SessionNew 调用 session/new，只在 _meta.kiro 中传入明确选择的 modeId、modelId 与 effortLevel。
+	// SessionNew 调用 session/new，只在 _meta.kiro 中传入明确选择的 modeId 与 modelId，不传 effortLevel（需求 12.5）。
 	SessionNew(ctx context.Context, req NewSessionParams) (SessionConfig, error)
 	// SessionLoad 以 session/list 记录的 cwd、空 mcpServers 与 _meta.kiro.replayLimit 调用 session/load，
 	// 结果保留所请求的 sessionId（需求 9.3）。
@@ -256,7 +256,7 @@ func (c *ACPClient) SessionList(ctx context.Context) ([]SessionSummary, error) {
 	}
 }
 
-// SessionNew 以 req.Cwd 与空 mcpServers 调用 session/new。ModeID、ModelID 与 EffortLevel 都为空时不传 _meta，
+// SessionNew 以 req.Cwd 与空 mcpServers 调用 session/new。ModeID 与 ModelID 都为空时不传 _meta，
 // 由 Kiro CLI 采用默认值。成功后新会话由本进程持有占用，写一条 method 为 session/new 的日志。
 // ctx 结束时放弃等待（见 SessionLoad 的说明）。
 func (c *ACPClient) SessionNew(ctx context.Context, req NewSessionParams) (SessionConfig, error) {
@@ -271,8 +271,8 @@ func (c *ACPClient) SessionNew(ctx context.Context, req NewSessionParams) (Sessi
 		return SessionConfig{}, err
 	}
 	params := newSessionRequest{Cwd: req.Cwd, McpServers: []json.RawMessage{}}
-	if req.ModeID != "" || req.ModelID != "" || req.EffortLevel != "" {
-		params.Meta = &newSessionMeta{Kiro: newSessionKiroMeta{ModeID: req.ModeID, ModelID: req.ModelID, EffortLevel: req.EffortLevel}}
+	if req.ModeID != "" || req.ModelID != "" {
+		params.Meta = &newSessionMeta{Kiro: newSessionKiroMeta{ModeID: req.ModeID, ModelID: req.ModelID}}
 	}
 	var res SessionConfig
 	if err := c.call(ctx, conn, MethodSessionNew, params, &res); err != nil {
