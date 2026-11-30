@@ -959,7 +959,7 @@ func TestSupervisorNotInstalled(t *testing.T) {
 
 // 覆盖：D12（StartInProgress 只在首次启动或进程退出后的重启已经开始、Initialize_Result 还没有到达时为 true：冷启动的
 // 第一次 Probe 之后诊断为 connecting 且 facts.running 为 false，与退避等待的诊断相同，要靠它区分；启动失败后的退避等待
-// 与之后的重试——即使重试的进程已经启动——都为 false；未找到 kiro-cli 与关闭之后为 false）、需求 7.2、4.9
+// 与之后的重试——即使重试的进程已经启动——都为 false；未找到 kiro-cli 与关闭之后为 false）、需求 7.2、7.14、4.9
 func TestSupervisorStartInProgress(t *testing.T) {
 	wantRunning := func(t *testing.T, rep DiagnosticReport, want bool) {
 		t.Helper()

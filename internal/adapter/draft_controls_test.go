@@ -1,8 +1,8 @@
 package adapter
 
-// 本文件测试 adapter.openDraft 与 controlDraft（任务 24.1；需求 12.1–12.4、12.10；设计 Detail_Snapshot 一节的 Vibe/Spec
-// 映射，以及 D11 的草稿推理强度规则）。以进程内的 Fake_ACP_Agent 为后端，用 Fake 的记录断言草稿操作不向 Kiro CLI 发请求。
-// 测试辅助以 draftTest 开头，新建会话的测试见 draft_start_test.go。
+// 本文件测试 adapter.openDraft 与 controlDraft（任务 24.1；需求 12.1–12.4、12.10、12.15–12.17；设计 Detail_Snapshot
+// 一节的 Vibe/Spec 映射，以及 D11 的草稿推理强度规则）。以进程内的 Fake_ACP_Agent 为后端，用 Fake 的记录断言草稿操作不向
+// Kiro CLI 发请求。测试辅助以 draftTest 开头，新建会话的测试见 draft_start_test.go。
 
 import (
 	"slices"
@@ -191,9 +191,9 @@ func TestDraftOpenWithoutCatalog(t *testing.T) {
 }
 
 // 覆盖：需求 12.1（草稿控件含最近一次 Option_Catalog 中的模型、推理强度与权限选项，以及 Vibe/Spec 的 plan_mode；用户未选择
-// 的项不显示当前值，plan_mode.enabled 为 false；没有选择模型时推理强度取目录当前模型的选项，D11）、需求 12.3（目标在目录中
-// 时记录选择并返回更新后的控件，plan.set 记为映射后的模式）、需求 12.4（目标不在目录中时返回 control_target_stale: 并保持原
-// 选择）；openDraft 与 controlDraft 不发请求
+// 的项不显示当前值，plan_mode.enabled 为 false）、需求 12.15、12.16（没有选择模型时有效模型是目录的当前模型，草稿提供它的
+// 推理强度，D11）、需求 12.3（目标在目录中时记录选择并返回更新后的控件，plan.set 记为映射后的模式）、需求 12.4（目标不在
+// 目录中时返回 control_target_stale: 并保持原选择）；openDraft 与 controlDraft 不发请求
 func TestDraftControlsFromCatalog(t *testing.T) {
 	h := harnessNew(t, harnessConformanceScenario(t))
 	draftTestPrimeCatalog(t, h, draftTestPrimeSession)
@@ -282,10 +282,11 @@ func TestDraftControlsOmitMissingCategories(t *testing.T) {
 	draftTestStale(t, h, "draft_partial", actionPlanSet, map[string]any{"enabled": true})
 }
 
-// 覆盖：D11 的第 1、2 条（草稿的有效模型是明确选择的模型，没有选择时为最近一次目录的当前模型；只有有效模型等于这份目录的
-// 当前模型、且目录有 effortLevel 配置项时，才提供推理强度的选项、当前值与 reasoning.switch；明确选择当前模型不清除已选的
-// 推理强度，换到另一个模型时清除并省略；不提供推理强度时 reasoning.switch 返回 control_target_stale: 且选择不变；最近一次
-// 目录换成别的会话的目录后，按它的当前模型重新判断）、需求 12.3、12.4；草稿操作不向 Kiro CLI 发请求
+// 覆盖：需求 12.15（草稿的有效模型是明确选择的模型，没有选择时为最近一次目录的当前模型）、需求 12.16（只有有效模型等于这份
+// 目录的当前模型、且目录有 effortLevel 配置项时，才提供推理强度的选项、当前值与 reasoning.switch；最近一次目录换成别的会话的
+// 目录后，按它的当前模型重新判断）、需求 12.17（明确选择当前模型不清除已选的推理强度，换到另一个模型时清除并省略，切回后
+// 重新提供）、需求 12.3、12.4（不提供推理强度时 reasoning.switch 返回 control_target_stale: 且选择不变），即 D11 的第 1、2
+// 条；草稿操作不向 Kiro CLI 发请求
 func TestDraftEffortFollowsCurrentModel(t *testing.T) {
 	h := harnessNew(t, draftTestEffortScenario())
 	draftTestPrimeCatalog(t, h, draftTestEffortSonnet)

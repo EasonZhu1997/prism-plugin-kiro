@@ -165,7 +165,7 @@ func mainTestCLIMissing(t *testing.T, plugin string) {
 // --agent-engine=v3，并等到它就绪后返回 ready（Available 为 true，D12），整个 probe 在 10 秒内返回。关闭 stdin 后插件在
 // 10 秒内以退出码 0 结束；插件启动过的每个 fake-kiro-cli 进程都在 stdin 关闭后 5 秒内以退出码 0 退出（读到 stdin 的 EOF，
 // 不是被强制结束）。initialize 的 clientInfo.version 为插件版本。
-// 覆盖：需求 4.12、6.4、20.1、7.1、7.3，D12；另见 4.3
+// 覆盖：需求 4.12、6.4、20.1、7.1、7.2、7.3，D12；另见 4.3
 func mainTestFakeCLI(t *testing.T, plugin, fakeCLI string) {
 	home := t.TempDir()
 	records := filepath.Join(t.TempDir(), "records")

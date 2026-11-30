@@ -2,9 +2,10 @@ package adapter
 
 // 本文件以进程内的 Fake ACP 代理测试 control.go 的切换动作（任务 26.2）：model.switch、reasoning.switch、permission.switch
 // 与 plan.set 各以正确的参数调用 session/set_config_option 或 session/set_mode；成功后返回 details_confirmed 与刷新的详情，
-// 订阅在 5 秒内收到新值的 session.updated，会话随即关闭；目标过期时不调用 Kiro CLI；Kiro CLI 拒绝时返回中文说明与脱敏的
-// 原始错误、详情保持切换前的值；会话被其他客户端占用时返回 session_in_use；有插件发起的 Active_Turn 时直接在已打开的会话上
-// 执行。测试辅助以 controlTest 开头，control_rename_delete_test.go 共用。
+// 订阅在 5 秒内收到新值的 session.updated，会话随即关闭；切换模型后推理强度控件按最新公布的 configOptions 出现或省略；目标
+// 过期时不调用 Kiro CLI；Kiro CLI 拒绝时返回中文说明与脱敏的原始错误、详情保持切换前的值；会话被其他客户端占用时返回
+// session_in_use；有插件发起的 Active_Turn 时直接在已打开的会话上执行。测试辅助以 controlTest 开头，
+// control_rename_delete_test.go 共用。
 
 import (
 	"encoding/json"
@@ -269,6 +270,66 @@ func TestControlSessionSwitchCallsACP(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 覆盖：需求 18.3（Kiro 按会话当前模型公布 effortLevel，切换模型后详情以该会话最新公布的 configOptions 为准：换到不支持
+// 推理强度的模型时省略 current_reasoning、reasoning_options 与 reasoning.switch，之后的 reasoning.switch 返回
+// control_target_stale: 且不调用 Kiro CLI；换回支持推理强度的模型时再次提供，当前值取 Kiro 报告的值）、需求 18.9、18.10
+func TestControlSessionModelSwitchRefreshesReasoning(t *testing.T) {
+	const id = controlTestSession
+	sc := harnessSessionScenario(id)
+	sc.Catalog.Models = []fakeacp.ModelSpec{
+		{Value: "auto", Name: "auto"},
+		{Value: "claude-sonnet-4.5", Name: "Claude Sonnet 4.5", EffortLevels: []string{"low", "medium", "high"}, DefaultEffortLevel: "medium"},
+	}
+	sc.Sessions[0].Model, sc.Sessions[0].EffortLevel = "claude-sonnet-4.5", "high"
+	h := harnessNew(t, sc)
+	controlTestLoadCatalog(t, h, id)
+	if snap := controlTestDetail(t, h, id); controlTestCurrent(snap, "current_reasoning") != "high" ||
+		!slices.Contains(detailTestActionIDs(snap), actionReasoningSwitch) {
+		t.Fatalf("测试前提：会话的当前模型支持推理强度，详情应有 current_reasoning 为 high 与 reasoning.switch，实际为 %#v", snap)
+	}
+
+	// 换到不支持推理强度的 auto：Kiro 推送的完整 configOptions 不再有 effortLevel。
+	res, err := controlTestControl(h, id, actionModelSwitch, controlTestOption("auto"), "")
+	if err != nil {
+		t.Fatalf("model.switch 到 auto 失败：%v", err)
+	}
+	if !res.OK || !res.DetailsConfirmed || controlTestCurrent(res.Details, "current_model") != "auto" {
+		t.Fatalf("model.switch 应返回 OK、details_confirmed 为 true 与 current_model 为 auto 的详情，实际为 %+v", res)
+	}
+	for name, snap := range map[string]map[string]any{"切换结果": res.Details, "readDetail": controlTestDetail(t, h, id)} {
+		detailTestNoKeys(t, snap, "current_reasoning", "reasoning_options")
+		if ids := detailTestActionIDs(snap); slices.Contains(ids, actionReasoningSwitch) {
+			t.Errorf("%s：换到不支持推理强度的模型后 actions 不应含 reasoning.switch，实际为 %v", name, ids)
+		}
+	}
+	mark := h.mark()
+	if _, err := controlTestControl(h, id, actionReasoningSwitch, controlTestOption("high"), ""); !isStaleTarget(err) {
+		t.Errorf("没有推理强度配置项时 reasoning.switch 应返回以 control_target_stale: 开头的错误，实际为 %v", err)
+	}
+	if reqs := h.requestsSince(mark); len(reqs) != 0 {
+		t.Errorf("reasoning.switch 的目标过期时不应调用 Kiro CLI，Fake 收到了 %s", reqs[0].Method)
+	}
+
+	// 换回 claude-sonnet-4.5：configOptions 再次有 effortLevel，当前值取 Kiro 报告的值（Fake 换模型时取该模型的默认值）。
+	res, err = controlTestControl(h, id, actionModelSwitch, controlTestOption("claude-sonnet-4.5"), "")
+	if err != nil {
+		t.Fatalf("model.switch 到 claude-sonnet-4.5 失败：%v", err)
+	}
+	info, _ := h.world.Session(id)
+	for name, snap := range map[string]map[string]any{"切换结果": res.Details, "readDetail": controlTestDetail(t, h, id)} {
+		if got := draftTestIDs(snap, "reasoning_options"); !slices.Equal(got, []string{"low", "medium", "high"}) {
+			t.Errorf("%s：换回支持推理强度的模型后 reasoning_options 应为 low、medium、high，实际为 %v", name, got)
+		}
+		if got := controlTestCurrent(snap, "current_reasoning"); got == "" || got != info.EffortLevel {
+			t.Errorf("%s：current_reasoning 应为 Kiro 报告的 %q，实际为 %q", name, info.EffortLevel, got)
+		}
+		if ids := detailTestActionIDs(snap); !slices.Contains(ids, actionReasoningSwitch) {
+			t.Errorf("%s：换回支持推理强度的模型后 actions 应含 reasoning.switch，实际为 %v", name, ids)
+		}
+	}
+	h.waitReleased(id)
 }
 
 // 覆盖：需求 18.10（切换目标不在该会话公布的选项中时返回以 control_target_stale: 开头的错误，且不调用 Kiro CLI：模型、权限

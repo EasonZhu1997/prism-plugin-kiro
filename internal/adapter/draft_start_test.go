@@ -1,9 +1,9 @@
 package adapter
 
 // 本文件测试 adapter.startDraftWithMessage 与 adapter.startSessionWithMessage（任务 24.1；需求 9.6、10.10、11.3、11.5、
-// 12.5–12.14；设计 Session Lease Release）。以进程内的 Fake_ACP_Agent 为后端，用 Fake 的记录断言 session/new 的参数、
-// set_config_option 与 session/prompt 的先后、会话的打开与关闭。测试辅助以 draftTest 开头（草稿控件的辅助见
-// draft_controls_test.go）。
+// 12.5–12.14、12.18、12.19；设计 Session Lease Release）。以进程内的 Fake_ACP_Agent 为后端，用 Fake 的记录断言
+// session/new 的参数、set_config_option 与 session/prompt 的先后、会话的打开与关闭。测试辅助以 draftTest 开头（草稿控件的
+// 辅助见 draft_controls_test.go）。
 
 import (
 	"context"
@@ -181,12 +181,12 @@ func draftTestPromptText(t *testing.T, r fakeacp.Record) string {
 	return b.String()
 }
 
-// 覆盖：需求 12.5 与 D11 的第 3 条（以草稿的 Cwd 调用 session/new，_meta.kiro 只含草稿中明确选择的 modeId——plan.set 映射为
-// quick-spec——与 modelId，没有选择时不传；选择了推理强度也不经 session/new 传入 effortLevel）、需求 12.13（选择了权限时恰好
-// 一次以 configId 为 autopilot 的 session/set_config_option 在首条消息之前应用，未选择时不调用）、D11 的第 4 条（新会话支持
-// 所选的推理强度时，在权限之后、首条消息之前以 configId 为 effortLevel 的 session/set_config_option 应用）、需求 12.6（受理后
-// 返回新会话、Accepted 与 Visible 为 true 的回执与可见性）、需求 9.6（首个 Turn 结束后 session/close）、需求 12.3（草稿开始
-// 之后不能再修改）；新会话经 rememberSession 记下 cwd、暂定标题与来源
+// 覆盖：需求 12.5（以草稿的 Cwd 调用 session/new，_meta.kiro 只含草稿中明确选择的 modeId——plan.set 映射为 quick-spec——与
+// modelId，没有选择时不传；选择了推理强度也不经 session/new 传入 effortLevel，即 D11 的第 3 条）、需求 12.13（选择了权限时
+// 恰好一次以 configId 为 autopilot 的 session/set_config_option 在首条消息之前应用，未选择时不调用）、需求 12.18（新会话支持
+// 所选的推理强度时，在权限之后、首条消息之前以 configId 为 effortLevel 的 session/set_config_option 应用，即 D11 的第 4 条）、
+// 需求 12.6（受理后返回新会话、Accepted 与 Visible 为 true 的回执与可见性）、需求 9.6（首个 Turn 结束后 session/close）、
+// 需求 12.3（草稿开始之后不能再修改）；新会话经 rememberSession 记下 cwd、暂定标题与来源
 func TestDraftStartPassesOnlyExplicitSelections(t *testing.T) {
 	h := harnessNew(t, harnessConformanceScenario(t))
 	draftTestPrimeCatalog(t, h, draftTestPrimeSession)
@@ -572,9 +572,10 @@ func draftTestWarned(t *testing.T, h *harness, msg, sid, text string) {
 	}
 }
 
-// 覆盖：D11 的第 4 条（新会话的目录没有草稿所选的推理强度时不调用 session/set_config_option；以 configId 为 effortLevel 的
-// session/set_config_option 失败时不重试；两种情况都只记一条不含消息正文的中文警告日志，首条消息照常发送）、D11 的第 3 条
-// （session/new 不传 effortLevel）、需求 12.6（两种情况都返回首条消息已受理的结果）、需求 9.6（首个 Turn 结束后 session/close）
+// 覆盖：需求 12.19（新会话的目录没有 effortLevel 配置项时不调用 session/set_config_option；以 configId 为 effortLevel 的
+// session/set_config_option 失败时不重试；两种情况都只记一条不含消息正文的中文警告日志，首条消息照常发送，即 D11 的第 4
+// 条；目录有 effortLevel 而不含所选取值的情形见 TestDraftEffortValueMissingInNewSession）、需求 12.5（session/new 不传
+// effortLevel）、需求 12.6（两种情况都返回首条消息已受理的结果）、需求 9.6（首个 Turn 结束后 session/close）
 func TestDraftEffortNotAppliedStillSendsFirstMessage(t *testing.T) {
 	sc := draftTestEffortScenario()
 	sc.Faults = []fakeacp.Fault{{
@@ -646,6 +647,52 @@ func TestDraftEffortNotAppliedStillSendsFirstMessage(t *testing.T) {
 	draftTestWarned(t, h, string(draftLogEffortFailed), sid, text)
 	if info, _ := h.world.Session(sid); info.Model != "claude-sonnet-4.5" || info.EffortLevel != "medium" {
 		t.Fatalf("应用失败时新会话应保持模型的默认推理强度 medium，实际为模型 %s、推理强度 %q", info.Model, info.EffortLevel)
+	}
+	h.waitTurn(turn)
+	draftTestReleased(t, h, sid)
+}
+
+// 覆盖：需求 12.19（新会话的目录有 effortLevel 配置项、但不含草稿所选的推理强度时不调用 session/set_config_option，只记一条
+// 不含消息正文的中文警告日志，首条消息照常发送：草稿没有选择模型，有效模型是最近一次目录的当前模型 claude-sonnet-4.5，所选的
+// high 只属于它，而新会话采用 Kiro 的默认模型 claude-haiku-4.5，只支持 low 与 medium）、需求 12.15、12.16（草稿按有效模型
+// 提供推理强度）、需求 12.5（session/new 不传 effortLevel）、需求 12.6、9.6
+func TestDraftEffortValueMissingInNewSession(t *testing.T) {
+	sc := draftTestEffortScenario()
+	sc.Catalog.DefaultModel = "claude-haiku-4.5"
+	h := harnessNew(t, sc)
+	draftTestPrimeCatalog(t, h, draftTestEffortSonnet)
+
+	cwd := t.TempDir()
+	opened := draftTestOpen(t, h, "draft_effort_missing", cwd)
+	if got := draftTestIDs(opened.Controls, "reasoning_options"); !slices.Equal(got, []string{"low", "medium", "high"}) {
+		t.Fatalf("没有选择模型时应提供目录当前模型 claude-sonnet-4.5 的推理强度，实际为 %v", got)
+	}
+	draftTestMustControl(t, h, "draft_effort_missing", actionReasoningSwitch, map[string]any{"option_id": "high"})
+	text := "请回复一句话：新会话没有所选的推理强度"
+	mark := h.mark()
+	res, err := draftTestStartDraft(h, "draft_effort_missing", cwd, harnessMessage(text))
+	if err != nil {
+		t.Fatalf("新会话不含所选的推理强度时首条消息应照常发送：%v", err)
+	}
+	turn := draftTestVisible(t, h, res, cwd)
+	sid := res.Session.NativeSessionID
+	if news := draftTestNews(h, mark); len(news) != 1 {
+		t.Fatalf("应调用一次 session/new，实际 %d 次", len(news))
+	} else if _, meta := draftTestNewParams(t, news[0]); meta != nil {
+		t.Fatalf("只选择了推理强度时 session/new 不应带 _meta.kiro，实际为 %v", meta)
+	}
+	if cat, ok := h.sm.Catalog(sid); !ok || !draftOffers(cat.EffortLevel, "low") || draftOffers(cat.EffortLevel, "high") {
+		t.Fatalf("测试前提：新会话的目录应有 effortLevel 配置项（low 与 medium）而不含 high，实际为 %+v", cat.EffortLevel)
+	}
+	if n := len(h.callsFor(kiro.MethodSessionSetConfigOption, sid)); n != 0 {
+		t.Fatalf("新会话不含所选的推理强度时不应调用 set_config_option，实际 %d 次", n)
+	}
+	if n := len(h.callsFor(kiro.MethodSessionPrompt, sid)); n != 1 {
+		t.Fatalf("新会话应收到一次 session/prompt，实际 %d 次", n)
+	}
+	draftTestWarned(t, h, string(draftLogEffortUnsupported), sid, text)
+	if info, _ := h.world.Session(sid); info.Model != "claude-haiku-4.5" || info.EffortLevel != "low" {
+		t.Fatalf("新会话应保持默认模型 claude-haiku-4.5 与它的默认推理强度 low，实际为模型 %s、推理强度 %q", info.Model, info.EffortLevel)
 	}
 	h.waitTurn(turn)
 	draftTestReleased(t, h, sid)

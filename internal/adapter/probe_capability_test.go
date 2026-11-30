@@ -353,11 +353,11 @@ func TestProbeVersionMatchesManifestAndPackage(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 7.1、7.2、7.3、7.6、7.7、7.8、7.9、7.11，D12（probe 原样上报诊断快照：ready 时 Available 为 true；未安装、
-// 覆盖变量无效、启动失败后重试与需要登录时立即返回，只读一次快照；启动中与等待确认连接时先等待 Kiro CLI 就绪，期限内
-// 没有就绪则在期限处再读一次快照后返回 connecting；都成功返回，Available 为 false 时 UnavailableReason 等于 summary；
-// probe 不自己启动 Kiro CLI，不发 ACP 请求。装置的假 Prober 没有实现 StartInProgress，进程不在运行的 connecting 快照
-// 按退避处理）
+// 覆盖：需求 7.1、7.2、7.3、7.6、7.7、7.8、7.9、7.11、7.14，D12（probe 原样上报诊断快照：ready 时 Available 为 true；
+// 未安装、覆盖变量无效、启动失败后重试与需要登录时立即返回，只读一次快照；启动中与等待确认连接时先等待 Kiro CLI 就绪，
+// 期限内没有就绪则在期限处再读一次快照后返回 connecting；都成功返回，Available 为 false 时 UnavailableReason 等于
+// summary；probe 不自己启动 Kiro CLI，不发 ACP 请求。装置的假 Prober 没有实现 StartInProgress，进程不在运行的
+// connecting 快照按退避处理）
 func TestProbeDiagnosticSnapshot(t *testing.T) {
 	// 冷启动等待缩短到 50 毫秒（默认 5 秒），等待的细节见 probe_coldstart_test.go。
 	const wait = 50 * time.Millisecond

@@ -217,7 +217,7 @@ func TestProbeColdStartTimeout(t *testing.T) {
 
 // 覆盖：D12（不处在启动阶段的快照立即返回，只取一次快照、不在注入的时钟上等待：ready；硬失败 not_installed、
 // needs_configuration、incompatible、unavailable；启动失败后的退避等待——诊断为 connecting 且 facts.running 为 false，
-// StartInProgress 为 false）、需求 7.1、7.11
+// StartInProgress 为 false）、需求 7.14、7.1、7.11
 func TestProbeColdStartImmediate(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -369,7 +369,7 @@ func TestProbeColdStartCappedByProbeTimeout(t *testing.T) {
 	}
 }
 
-// 覆盖：D12（ProbeColdStartWait 的零值取默认值 5 秒，小于 ProbeTimeout 的 10 秒）
+// 覆盖：D12（ProbeColdStartWait 的零值取默认值 5 秒，小于 ProbeTimeout 的 10 秒）、需求 7.2、7.1
 func TestProbeColdStartWaitDefault(t *testing.T) {
 	h := harnessNew(t, nil, harnessNotStarted())
 	if h.a.probeColdStartWait != 5*time.Second || DefaultProbeColdStartWait != 5*time.Second {
