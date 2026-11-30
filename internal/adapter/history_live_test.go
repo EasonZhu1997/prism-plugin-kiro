@@ -5,6 +5,7 @@ package adapter
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ const (
 	historyTestLiveTag    = "[实时]"
 	historyTestActiveGate = "history-test-active-gate"
 	historyTestActiveTag  = "[进行中]"
+	historyTestLagTag     = "[钩子滞后]"
 	// historyTestLatency 是实时推送的时限（需求 17.5：可见内容变化后 1 秒内）。
 	historyTestLatency = time.Second
 )
@@ -176,6 +178,74 @@ func TestHistoryLiveAppendsAndReplacesNewTurn(t *testing.T) {
 	again := historyTestTurns(t, historyTestRead(t, h, historyTestLive, 1))
 	if len(again) != 1 || again[0].TurnID != turnID || again[0].OrderKey != final.Turn.OrderKey {
 		t.Errorf("之后读取的 TurnID 与 OrderKey 应与实时推送相同（需求 17.4）：实时 %s|%s，读取 %v", turnID, final.Turn.OrderKey, historyTestKeys(again))
+	}
+	hs.stop()
+	hs.waitClosed("取消之后 channel 关闭")
+}
+
+// historyTestHoldTurnStart 按 New 的接线重新设置 SessionManager 的钩子，只是 turn_start 的 Update 钩子先停在闸门上，直到
+// 调用返回的 release（测试结束时自动调用；最长等 harnessTimeout）。读取 goroutine 不受影响，照常把之后的回复并入 Turn 的
+// 快照，由此稳定地制造“回复已进入快照而 turn_start 的钩子尚未执行”的时序。
+func historyTestHoldTurnStart(t *testing.T, h *harness) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release) // 先于装置的清理执行，分发 goroutine 不会卡住 Adapter.Close
+	h.sm.SetHooks(kiro.SessionHooks{
+		Update: func(u kiro.LiveUpdate) {
+			if u.Update.InfoKind() == kiro.InfoTurnStart {
+				select {
+				case <-gate:
+				case <-time.After(harnessTimeout):
+				}
+			}
+			h.a.handleLiveUpdate(u)
+			h.a.historyLiveUpdate(u)
+		},
+		TurnEnded: func(rec kiro.TurnRecord) {
+			h.a.handleTurnEnded(rec)
+			h.a.historyTurnEnded(rec)
+		},
+		ApprovalRequested: h.a.handleApprovalRequested,
+		ApprovalSettled:   h.a.handleApprovalSettled,
+		CatalogChanged:    h.a.handleCatalogChanged,
+	})
+	return release
+}
+
+// 覆盖：需求 17.4、17.5（回复已并入 Turn 的快照、turn_start 的钩子尚未执行时，新 Turn 的实时推送仍以 Kiro 记录的
+// turn_start 时间生成 OrderKey，不退回插件登记 Turn 的本地时间；实时推送的 TurnID 与 OrderKey 与之后的读取相同）。
+func TestHistoryLiveOrderKeyIgnoresHookLag(t *testing.T) {
+	sc := historyTestLiveScenario()
+	sc.Prompt.Rules = append(sc.Prompt.Rules, fakeacp.PromptRule{TextContains: historyTestLagTag,
+		Turn: fakeacp.TurnSpec{Steps: []fakeacp.Step{{Type: fakeacp.StepMessage, Text: "回复先到"}}}})
+	// session/prompt 推迟 20 毫秒处理：Kiro 记录的 turn_start 比插件登记 Turn 的时间至少晚 20 毫秒，两者的 OrderKey 必然不同。
+	sc.Faults = append(sc.Faults, fakeacp.Fault{Method: kiro.MethodSessionPrompt, SessionID: historyTestLive, DelayMs: 20, Times: 1})
+	h := harnessNew(t, sc)
+	release := historyTestHoldTurnStart(t, h)
+	hs := h.readHistory(h.native(historyTestLive), pluginbridge.HistoryStreamRequest{StreamID: historyTestStreamID, Limit: 5, Live: true})
+	hs.waitFor("page_end", func(e pluginbridge.HistoryStreamEvent) bool { return e.Type == historyEventPageEnd })
+	h.waitReleased(historyTestLive)
+
+	turn := h.prompt(historyTestLive, historyTestLagTag+" 请回答")
+	first := hs.waitFor("新 Turn 的 append", func(e pluginbridge.HistoryStreamEvent) bool { return e.Source == historySourceLive })
+	release() // 此时 turn_start 的钩子还停在闸门上：实时流只能从快照得到 turn_start 的时间
+	h.waitTurn(turn)
+	turnID := first.Turn.TurnID
+	final := hs.waitFor("最终内容", func(e pluginbridge.HistoryStreamEvent) bool {
+		return e.Source == historySourceLive && e.Turn != nil && e.Turn.TurnID == turnID && historyTestStatus(e) == statusCompleted
+	})
+	if got := historyTestReply(final); got != "回复先到" {
+		t.Errorf("最终回复应为“回复先到”，实际为 %q", got)
+	}
+	historyTestCheckRevisions(t, historyTestLiveEvents(t, hs.snapshot()), turnID, historyOpAppend, 1)
+
+	h.waitReleased(historyTestLive)
+	again := historyTestTurns(t, historyTestRead(t, h, historyTestLive, 1))
+	if len(again) != 1 || again[0].TurnID != turnID || again[0].OrderKey != first.Turn.OrderKey {
+		t.Errorf("turn_start 的钩子滞后时，实时推送的 TurnID 与 OrderKey 也应与之后的读取相同（需求 17.4）：实时 %s|%s，读取 %v",
+			turnID, first.Turn.OrderKey, historyTestKeys(again))
 	}
 	hs.stop()
 	hs.waitClosed("取消之后 channel 关闭")

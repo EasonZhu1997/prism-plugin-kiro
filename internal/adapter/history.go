@@ -26,7 +26,8 @@ package adapter
 // TurnID 与 OrderKey（需求 17.4）：TurnID 为用户消息的 messageId（插件 Turn 为 user_message_id_assigned 分配的 ID，
 // 与之后回放中的 messageId 相同）；OrderKey 为 Turn 开始时间（turn_start 的 timestamp，实时与回放相同；没有时取用户
 // 消息的时间）的 Unix 毫秒数，补零到 16 位，按字符串与数值排序都是时间顺序。同一流中一个 Turn 的 TurnID 与 OrderKey
-// 一经推送就不再改变。
+// 一经推送就不再改变。插件 Turn 的用户消息 ID 与 turn_start 时间取自 SessionManager 的 Turn 快照：两者与回复在读取
+// goroutine 中按到达顺序同步记下，不取决于钩子分发的先后；钩子记下的 turn_start 时间只作后备。
 //
 // 合成收尾（需求 17.11）：Synthetic_Closure 条目被跳过，以它收尾的 Turn 保持进行中（工具保持各自的状态），正文附
 // “（可能仍在其他客户端进行）”，metadata 另有 possibly_running_elsewhere。
@@ -78,7 +79,8 @@ const (
 	// Turn 反复重发。Turn 结束时不受它限制。
 	historyLiveInterval = 200 * time.Millisecond
 	// historyLiveSettle 是实时阶段新 Turn 等待用户消息 ID 与 turn_start 的最长时间：两者到达之后 TurnID 与 OrderKey 才与
-	// 之后的回放一致（实测分别在 20 与 49 毫秒内到达）；回复或工具调用先到时不再等待。
+	// 之后的回放一致（实测分别在 20 与 49 毫秒内到达）；回复或工具调用先到时不再等待：Kiro 在回复之前发出两者，快照按
+	// 到达顺序记下更新，快照中已有回复时两者也已在其中。
 	historyLiveSettle = 300 * time.Millisecond
 	// historyEventBudget 是单个 turn 事件编码成 history.stream 行之后的字节上限：bridgeserver 写出的行必须小于 2 MiB，
 	// 这里留出 64 KiB 余量（流 ID 由 bridgeserver 生成时更长）。
@@ -147,7 +149,7 @@ type historyStream struct {
 // historyRun 是 Live 历史流中一个插件 Turn 的状态。
 type historyRun struct {
 	firstSeen time.Time // 钩子第一次报告变化的时间（historyLiveSettle 从这里计时）
-	startAt   time.Time // turn_start 的 timestamp：钩子或初始读取看到，没有时为零值
+	startAt   time.Time // turn_start 的 timestamp：钩子或初始读取看到，没有时为零值；快照的 KiroStartedAt 优先于它
 	dirty     bool      // 有尚未处理的变化
 	final     bool      // Turn 已结束：立即推送，不受 historyLiveInterval 限制
 	done      bool      // 终态已推送（或 Turn 被拒绝），不再推送
@@ -287,10 +289,8 @@ func (a *Adapter) historyInitialEvents(st *historyStream, body sessionBody) []pl
 				if snap.Ended && snap.Record.Refused {
 					continue // 受理之前就被拒绝的 prompt 不是会话中的 Turn
 				}
-				startAt := d.startAt
-				if startAt.IsZero() {
-					startAt = st.runStart(d.runID) // 快照可能比读到的正文新：turn_start 可能已由钩子记下
-				}
+				// turn_start 的时间依次取快照（随更新同步记下，可能比读到的正文新）、正文与钩子记下的时间。
+				startAt := historyFirstTime(snap.KiroStartedAt, d.startAt, st.runStart(d.runID))
 				d, ended = historySnapshotData(snap, startAt), snap.Ended
 			}
 		}
@@ -599,7 +599,8 @@ func historyToolOutput(content []kiro.ToolCallContent) string {
 }
 
 // historySnapshotData 由插件 Turn 的快照得到组装所需的内容：用户消息是发出的 prompt（Kiro 不回显用户消息），回复与工具
-// 调用是 SessionManager 合并的结果，状态取终态记录。startAt 是 turn_start 的 timestamp（快照不含它）。
+// 调用是 SessionManager 合并的结果，状态取终态记录。startAt 是 turn_start 的 timestamp：调用方优先取快照的
+// KiroStartedAt，没有时取正文或钩子记下的时间。
 func historySnapshotData(snap kiro.TurnSnapshot, startAt time.Time) historyTurnData {
 	d := historyTurnData{
 		runID:   snap.RunID,
@@ -1220,19 +1221,22 @@ func (a *Adapter) historyLiveTurn(st *historyStream, runID string, now time.Time
 		st.mark(runID, false, true) // 受理之前就被拒绝：不是会话中的 Turn
 		return none, false, 0
 	}
+	// turn_start 的时间优先取快照：它与回复在读取 goroutine 中按到达顺序同步记下。钩子经分发队列异步执行，快照中已有回复
+	// 时 state.startAt 可能还没记下，退回登记 Turn 的本地时间会让 OrderKey 与之后的读取不同（需求 17.4）。
+	startAt := historyFirstTime(snap.KiroStartedAt, state.startAt)
 	if !state.pushed {
 		if !historyAcked(snap) {
 			st.mark(runID, true, false)
 			return none, false, 0
 		}
-		if !historyLiveReady(snap, state.startAt) {
+		if !historyLiveReady(snap, startAt) {
 			if waited := now.Sub(state.firstSeen); waited < historyLiveSettle {
 				st.mark(runID, true, false)
 				return none, false, historyLiveSettle - waited
 			}
 		}
 	}
-	d := historySnapshotData(snap, state.startAt)
+	d := historySnapshotData(snap, startAt)
 	turnID, orderKey := state.turnID, state.orderKey
 	if !state.pushed {
 		turnID, orderKey = historyTurnKey(&d)
@@ -1267,7 +1271,7 @@ func historyAcked(snap kiro.TurnSnapshot) bool {
 }
 
 // historyLiveReady 报告新 Turn 是否可以推送：用户消息 ID 与 turn_start 都已到达（此后 TurnID 与 OrderKey 与之后的回放
-// 一致），或已有可见的助手内容，或已结束。
+// 一致），或已有可见的助手内容，或已结束。startAt 是快照或钩子记下的 turn_start 时间。
 func historyLiveReady(snap kiro.TurnSnapshot, startAt time.Time) bool {
 	return snap.Ended || snap.Reply != "" || len(snap.Tools) > 0 || (snap.UserMessageID != "" && !startAt.IsZero())
 }
@@ -1275,7 +1279,8 @@ func historyLiveReady(snap kiro.TurnSnapshot, startAt time.Time) bool {
 // ---- SessionManager 钩子的处理函数（New 接线，在会话的分发 goroutine 中调用，必须很快返回）----
 
 // historyLiveUpdate 处理 SessionHooks.Update 中与实时历史流有关的部分（需求 17.5、17.6）：更新属于插件发起的 Turn（u.RunID
-// 非空）且该会话有 Live 历史流时，记下该 Turn 有变化并唤醒这些流，turn_start 另记下它的 timestamp（OrderKey 用）。
+// 非空）且该会话有 Live 历史流时，记下该 Turn 有变化并唤醒这些流，turn_start 另记下它的 timestamp（OrderKey 的后备，快照
+// 的 KiroStartedAt 优先）。
 // agent_thought_chunk 不改变可见内容，不唤醒。只做内存操作，不阻塞。与 events.go 的 handleLiveUpdate 在同一个钩子中
 // 先后调用。
 func (a *Adapter) historyLiveUpdate(u kiro.LiveUpdate) {

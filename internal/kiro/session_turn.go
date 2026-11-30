@@ -131,6 +131,12 @@ type TurnSnapshot struct {
 	// UserMessageID 取自 user_message_id_assigned，KiroTurnID 取自 turn_start 的 turnId；还没有收到时为空。
 	UserMessageID string
 	KiroTurnID    string
+	// KiroStartedAt 是 turn_start 的 timestamp，即 Kiro 记录的 Turn 开始时间（与之后回放中的相同，历史流的 OrderKey
+	// 取它）；还没有收到、只有 Synthetic_Closure 或无法解析时为零值。StartedAt 则是插件登记 Turn 的本地时间。
+	//
+	// UserMessageID、KiroTurnID 与 KiroStartedAt 都在读取 goroutine 中随更新同步记下，与回复和工具调用的合并同序：
+	// 快照中出现某条更新的内容时，它之前的更新也都已记下，不取决于 SessionHooks 分发的先后。
+	KiroStartedAt time.Time
 	// Reply 是截至此刻的回复正文（不含思考）。
 	Reply string
 	// Tools 是按首次出现顺序排列的工具调用。
@@ -170,7 +176,8 @@ type Turn struct {
 	toolIndex     map[string]*ToolCallState
 	userMessageID string
 	kiroTurnID    string
-	prevLatest    *Turn // 写出失败时恢复的“最近一次 Turn”
+	kiroStartedAt time.Time // turn_start 的 timestamp（见 TurnSnapshot.KiroStartedAt）
+	prevLatest    *Turn     // 写出失败时恢复的“最近一次 Turn”
 }
 
 // isPromptEntry 报告正文条目是否是本 Turn 的 prompt（见 TranscriptEntry.Prompt）。在途的回放会插到 prompt 之前，
@@ -226,6 +233,7 @@ func (t *Turn) Snapshot() TurnSnapshot {
 		Prompt:        slices.Clone(t.prompt),
 		UserMessageID: t.userMessageID,
 		KiroTurnID:    t.kiroTurnID,
+		KiroStartedAt: t.kiroStartedAt,
 		Reply:         t.reply.String(),
 		Acked:         t.ackedFlag,
 		Ended:         t.ended,
@@ -273,6 +281,10 @@ func (t *Turn) applyLocked(s *sessState, u SessionUpdate) *ToolCallState {
 		case InfoTurnStart:
 			if id := u.Meta.Kiro.TurnID; id != "" && t.kiroTurnID == "" {
 				t.kiroTurnID = id
+			}
+			// 与历史流读取正文时的规则相同：取第一条可解析的 turn_start 时间，Synthetic_Closure 不算。
+			if t.kiroStartedAt.IsZero() && !IsSyntheticClosure(u) {
+				t.kiroStartedAt = sessParseTimestamp(u.Meta.Kiro.Timestamp)
 			}
 		}
 	}
@@ -735,6 +747,18 @@ func sessErrorReason(err error, exited bool) string {
 		return auth.Error()
 	}
 	return "Kiro 任务失败：" + sessTruncate(redact.Text(err.Error()), sessReasonRunes)
+}
+
+// sessParseTimestamp 解析 Kiro 更新中的 timestamp（RFC 3339，例如 2026-11-29T13:17:51.883Z）；为空或无法解析时返回零值。
+func sessParseTimestamp(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // sessTruncate 把 s 截断到 limit 个字符以内，截断时以省略号结尾。

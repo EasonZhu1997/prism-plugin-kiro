@@ -602,6 +602,65 @@ func TestSessionTurnEndsOnlyOnPromptResponse(t *testing.T) {
 	}
 }
 
+// 覆盖：需求 17.4（用户消息 ID 与 turn_start 的 turnId、timestamp 在读取 goroutine 中随更新同步记入 Turn 的快照：Update
+// 回调全部阻塞、快照中已有回复时三者都已记下，KiroStartedAt 与 Kiro 发出的 turn_start 的 timestamp 相同，供历史流生成
+// 与之后回放一致的 OrderKey）
+func TestSessionSnapshotRecordsTurnStartWithoutHooks(t *testing.T) {
+	const sid = "sess_turn-start"
+	r := sessTestNewRig(t, &fakeacp.Scenario{Quiet: true,
+		Sessions: []fakeacp.SessionSpec{{SessionID: sid, Cwd: "/workspace/start", Title: "开始时间"}},
+		Prompt: fakeacp.PromptSpec{Default: &fakeacp.TurnSpec{Steps: []fakeacp.Step{
+			{Type: fakeacp.StepMessage, Text: "收到"},
+			{Type: fakeacp.StepGate, Name: "respond"},
+		}}},
+	})
+	gate := make(chan struct{})
+	r.rec.block(sid, gate)
+	released := false
+	defer func() {
+		if !released {
+			close(gate)
+		}
+	}()
+	turn, err := r.prompt(sid, r.cwdOf(sid), "现在开始")
+	if err != nil || !turn.IsAcked() {
+		t.Fatalf("Prompt = %v, %v（受理不依赖回调）", turn, err)
+	}
+	sessTestEventually(t, "回复并入快照", func() bool { return turn.Snapshot().Reply == "收到" })
+	snap := turn.Snapshot()
+	if n := len(sessTestOf(r.rec.snapshot(), sessTestUpdate, sid)); n != 0 {
+		t.Fatalf("Update 回调阻塞期间不应送达更新（已送达 %d 条）", n)
+	}
+	var start SessionUpdate
+	for _, rec := range r.world.Log().NotificationsOut("session/update") {
+		if rec.SessionID != sid || rec.UpdateKind() != UpdateSessionInfo+"/"+InfoTurnStart {
+			continue
+		}
+		var p struct {
+			Update SessionUpdate `json:"update"`
+		}
+		if err := json.Unmarshal(rec.Params, &p); err != nil {
+			t.Fatalf("解码 Fake 发出的 turn_start 失败：%v", err)
+		}
+		start = p.Update
+	}
+	want, err := time.Parse(time.RFC3339Nano, start.Meta.Kiro.Timestamp)
+	if err != nil || start.Meta.Kiro.TurnID == "" {
+		t.Fatalf("Fake 应发出带 turnId 与可解析 timestamp 的 turn_start：%+v", start.Meta.Kiro)
+	}
+	if !snap.KiroStartedAt.Equal(want) || snap.KiroTurnID != start.Meta.Kiro.TurnID || snap.UserMessageID == "" {
+		t.Errorf("回调阻塞时快照应已记下 turn_start 与用户消息 ID：KiroStartedAt=%v（应为 %v）、KiroTurnID=%q（应为 %q）、UserMessageID=%q",
+			snap.KiroStartedAt, want, snap.KiroTurnID, start.Meta.Kiro.TurnID, snap.UserMessageID)
+	}
+
+	close(gate)
+	released = true
+	r.world.OpenGate("respond")
+	if rec, err := turn.Wait(r.ctx); err != nil || rec.Status != TurnCompleted || rec.Reply != "收到" {
+		t.Fatalf("终态记录 = %+v, %v", rec, err)
+	}
+}
+
 // 覆盖：需求 9.6、16.8、16.9（Turn 结束时仍待处理的审批：先调用 TurnEnded，再以 cancelled 回复该审批并调用 ApprovalSettled，
 // 最后释放计数并 session/close；Done 关闭时会话已关闭）
 func TestSessionTurnEndSequence(t *testing.T) {
