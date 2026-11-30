@@ -289,7 +289,7 @@ kiro-cli 3.7.0 的 Extension_Method_List 不含 `_session/steer`，插件按设�
 
 ## session/load 与回放（已实测）
 
-请求为 `{"sessionId","cwd":"<session/list 记录的 cwd>","mcpServers":[]}`，可选 `"_meta":{"kiro":{"replayLimit":<行数>}}`。通常 10 到 120 毫秒返回；会话被其他进程占用时曾用 2047 毫秒。响应为 `{"modes","configOptions","_meta"}`，**不回显 sessionId**。`_meta` 的键有 agentMode、contextUsage、createdAt、executionTarget.kind、id、lastModifiedAt、memoryConfig、source、title、workspacePaths 与 kiro（loadTiming、presetStores、sessionRelationships、workflows）；带 replayLimit 且有更早的行时另有 `replayWindow{hasMore, remainingOlder, oldestLoadedMessageId}`。
+请求为 `{"sessionId","cwd":"<session/list 记录的 cwd>","mcpServers":[]}`，可选 `"_meta":{"kiro":{"replayLimit":<行数>}}`。通常 10 到 120 毫秒返回；会话被其他进程占用时曾用 2047 毫秒。3.7.1 冒烟实测（2026-11-30）中，新启动的 kiro-cli 进程第一次 session/load 用了约 1.35 秒，原因未查明；同一天全量运行的 kiro-cli 进程建好第一个会话之后，send 回执（含按需的 session/load）约 40 到 50 毫秒。响应为 `{"modes","configOptions","_meta"}`，**不回显 sessionId**。`_meta` 的键有 agentMode、contextUsage、createdAt、executionTarget.kind、id、lastModifiedAt、memoryConfig、source、title、workspacePaths 与 kiro（loadTiming、presetStores、sessionRelationships、workflows）；带 replayLimit 且有更早的行时另有 `replayWindow{hasMore, remainingOlder, oldestLoadedMessageId}`。
 
 回放：响应之前推送历史更新，每条在 update 内带 `_meta.kiro.replay: true`。完成 3 个 Turn 的会话回放了 25 条更新：每个 Turn 依次为 user_message_chunk（图片 prompt 另有一条 image 内容块，带完整 base64）、turn_start、tool_call 与 tool_call_update（含 pending_interaction 与 interaction_resolved）、agent_thought_chunk、agent_message_chunk（实时的多个片段合并为一条）、context_usage、turn_completion、turn_end，最后是 session_usage。同时推送的当前状态更新不带 replay 标记：响应之前有 config_option_update 与 focus_update，响应之后有 context_usage 与 available_commands_update。加载后 mode、model、autopilot 与标题都是最新值。
 
