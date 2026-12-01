@@ -19,6 +19,8 @@
 | 运行 | 第一轮：唯一的 prompt 因账户月度额度用尽被拒。补测：一次 `-no-prompt` 演练；正式探测 1 发送 3 个 prompt（approval、cancel、image）；正式探测 2 发送 2 个 prompt（reply、conflict，用户另行授权）。每轮都启动多个 kiro-cli 进程，结论互相一致 |
 | 3.7.1 的观察 | 2026-11-30，本机 kiro-cli 自动更新到 3.7.1（`kiro-cli --version` 输出 `kiro-cli 3.7.1`）。没有重新运行探针，夹具仍是 3.7.0 的记录。冒烟测试覆盖的场景都通过（图片场景的判定方法改过一次，见“session/cancel”），另观察到：推理强度按模型出现（见“session/new”与“session/set_config_option”），模型目录从 8 个增加到 22 个，被中断的请求留在会话上下文中 |
 | Hub 安装验证 | Prism Hub 0.1.24 桌面端，Windows x64：以本地路径安装插件并开启远程访问，结论见“后续决定”的 D12；开启远程访问后观察 Hub 日志得到的结论见 D13 |
+| Panel 端到端检查 | 2026-11-30，Prism Hub 0.1.24 桌面端与浏览器中的 Prism Panel，Kiro CLI 3.7.1：结论见“后续决定”的 D14、D15，以及“session/list”中 Kiro IDE 会话的观察 |
+| 3.8.0 的复核 | 2026-12-01，本机 kiro-cli 自动升级到 3.8.0 后重新运行探针，见“Kiro CLI 3.8.0 复核”一节 |
 
 重新运行（需要额度）：
 
@@ -102,7 +104,8 @@ kiro-cli 把多种错误都报成 -32000，必须按 `data.errorType`（没有 d
 - 会话 ID 形如 `sess_<uuid>`，不是裸 UUID。不带 cwd 时返回所有工作目录的本机会话。
 - `_meta.kiro` 的常见键：agentMode、createdAt、executionTarget.kind、source、status、sessionRelationships、workflows.enabled。部分会话另有 description、policyPreset[]、shellType、settings.goal.enabled 与 settings.workflows.enabled。
 - 实测取值：source 只有 local；executionTarget.kind 只有 local；agentMode 有 vibe、spec、quick-spec；status 有 idle、in_progress（Turn 进行中）、waiting_on_user（审批待处理）与 failed（最后一个 Turn 失败）。
-- **status 只反映本进程的状态**：会话 A 的 Turn 在 p1 中进行时，p1 的列表依次显示 in_progress、waiting_on_user、in_progress、idle；同一时刻 p2、p3 的列表一直显示 idle。其他客户端（包括 Kiro IDE）正在运行的 Turn 在插件的列表中看不到。
+- **status 只反映调用方 kiro-cli 进程的状态**：会话 A 的 Turn 在 p1 中进行时，p1 的列表依次显示 in_progress、waiting_on_user、in_progress、idle；同一时刻 p2、p3 的列表一直显示 idle（3.8.0 复核相同）。因此插件看不到另一个 kiro-cli 进程中正在运行的 Turn。
+- **Kiro IDE 的会话**（Panel 端到端检查，Kiro CLI 3.7.1，不是探针的记录）：探针没有测试 Kiro IDE。端到端检查中，一个在 Kiro IDE 中使用的会话，插件给 Hub 的目录提示在 133 次刷新中有 85 次为运行中；插件没有在该会话发起 Turn，按插件的映射规则，这些时刻插件读到的 status 是 in_progress 或 waiting_on_user。原因没有查明，也没有逐次核对 Kiro IDE 当时是否在运行任务。所以不能认为其他客户端的 Turn 一律显示为 idle，也不能据此判断其他客户端是否在运行任务（README 的已知限制第 5 条）。
 - updatedAt 在标题变化（首条消息生成标题、重命名）与 status 变化时更新。
 - 条目中没有任何占用信息（lease、owner、pid、locked 一类字段）。
 
@@ -409,7 +412,7 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 
 ## 后续决定
 
-检查点 6 之后，真实冒烟测试（kiro-cli 3.7.1）、Hub 0.1.24 的本地安装验证，以及开启远程访问后对 Hub 日志的观察，又带来三项决定，需求、设计与任务已据此修改。
+检查点 6 之后，真实冒烟测试（kiro-cli 3.7.1）、Hub 0.1.24 的本地安装验证、开启远程访问后对 Hub 日志的观察，以及 Prism Panel 的端到端检查，又带来五项决定（D11–D15），需求、设计与任务已据此修改。
 
 - **D11 草稿的推理强度**（依据：冒烟测试。3.7.1 按模型公布 effortLevel，插件只知道最近一次 Option_Catalog 中当前模型的推理强度取值；`_meta.kiro.effortLevel` 没有测试）：
   - 草稿的有效模型是用户在草稿中明确选择的模型；没有选择时，取最近一次目录的当前模型。
@@ -430,6 +433,32 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
     4. 会话提示的 status：插件对该会话有待处理的审批时为 waiting_approval；否则插件有 Active_Turn，或 Kiro 报告的 status 为 in_progress、waiting_on_user 时为 running；其余情况不设，Hub 显示为空闲。与之前相比只改了一处：Kiro 的 waiting_on_user 以前映射为 waiting_approval，现在映射为 running。waiting_approval 只按插件记录的待处理审批给出，因为 Prism 只能回复这些审批；status 只反映插件自己的 kiro-cli 进程（见“session/list”），Kiro 报告 waiting_on_user 而插件没有记录待处理的审批时（例如审批刚回复或刚收敛，列表还没有反映），Prism 没有可以回复的审批，因此显示为运行中，与 Active 的判定一致。listSessions 的 Active 规则（D5）不变。
     5. 订阅队列积压时，session.info 与带 session_hint 的 session.updated 一样尽量保留，先丢弃最旧的进度事件。
   - 验证：一致性驱动全程检查收到的 Plugin_Event，不得有既无 text 又无 run_id 的 session.updated；切换与重命名之后的刷新事件应为 session.info。real_smoke.py 对这两类刷新同样检查 session.info。
+- **D14 详情不填写 conversation_id**（依据：Panel 端到端检查，再对照 Hub 0.1.24 的源码，都在 internal/bridge/ 下）：
+  - 现象：Panel 端到端检查的 6b 中计划模式开关无效。Panel 发出 plan.set（HTTP 202），Hub 四次都以 `control_target_stale: current plan_mode detail unavailable` 拒绝，请求没有到达插件；插件推送的详情中 plan_mode 本身是对的。
+  - 根因：detail_snapshot.go 的 canonicalDetailSnapshot 取 firstNonEmpty(插件详情的 conversation_id, Prism 会话 ID)，DetailSnapshotStore.PutForRuntime 以结果作详情缓存的键；router.go 的 validateGoalPlanControl 按 Prism 会话 ID 调 GetForRuntime 读缓存。插件把 conversation_id 设为 Kiro sessionId，缓存键因此是 sessionId，plan.set 的校验取不到详情。审批与模型、推理强度、权限切换没有受影响：审批取不到缓存时会重新读取详情，切换不校验缓存。
+  - 决定：Detail_Snapshot（readDetail 的返回值、事件中的 detail_snapshot 与 controlSession 的 Details）不含 conversation_id，由 Hub 填入 Prism 会话 ID 并以它作缓存的键（Codex 插件同样不填）。
+  - 连带修复：修复后缓存会命中，Hub 不再调用 readDetail（query_remote.go 的 getConversationDetail），详情只由事件中的 detail_snapshot 与 controlSession 的 Details 刷新，而且每份都与缓存合并：插件给出的键（包括 null 与空列表）覆盖旧值，省略的键沿用旧值。为了不让旧值留在缓存中：
+    1. approval 总是给出，没有待处理审批时为 null；run 总带全部字段，其中 approval_request_id 在没有待处理审批时为空串，started_at 在不运行时为 0，updated_at 为构造时刻。
+    2. 得到过会话的 Option_Catalog 时，目录中没有的类别显式清空：current_model、current_reasoning、current_permission 与 plan_mode 为 null，model_options、reasoning_options 与 permission_options 为空列表，切换动作不列出；从未得到目录时这些键都省略。例如换到不公布 effortLevel 的模型后，缓存不再留下旧的推理强度。草稿控件不与缓存合并，缺少的类别仍然省略。
+    3. 终态事件的详情按 Turn 结束之后的状态给出，不计该 Turn 随即以 cancelled 收敛的审批，标题与 session_hint 一致（插件的 internal/adapter/detail.go 中的 detailSnapshotAfterTurn）。Hub 的转发路径（router.go 的 waitForNativeRun）与反向同步（reverse_sync.go）并发写缓存，终态事件可能晚于 approval.resolve 写入；终态事件带着这些审批时，缓存会停在等待审批，validateForwardSend 随后拒绝该会话的每条新消息。
+    4. 轮询发现变化的 session.info 带 detail_snapshot，其他 Kiro 客户端改的标题也能刷新缓存的详情。
+  - Hub 依据缓存做三项校验（router.go）：validateForwardSend 在缓存中有待处理审批时拒绝新消息；validateApprovalAction 按缓存校验审批，只有缓存未命中时（resolveApprovalAction）才重新读取详情；validateGoalPlanControl 按缓存校验 plan.set 的目标。DetailSnapshotStore 在 Hub 进程的内存中，没有过期时间与容量上限，只在插件 reload 时清空（snapshot_publisher.go 的 InvalidatePluginRuntime 调用 ResetPlugin）；插件进程崩溃后，Hub 重新启动插件进程（Hub 的 internal/plugin/process_adapter.go 中的 ensureRuntime），不清缓存。
+  - 残余风险（写入 README 的已知限制第 15、16 条）：
+    - 插件进程意外重启后，Hub 缓存保留旧详情，直到下一个带详情的事件。旧详情含待处理审批时，Hub 拒绝新消息；做一次切换操作或重启 Hub 可以恢复。
+    - 插件与 Hub 都没有会话标题时，Panel 可能显示原生会话 ID 作标题。
+  - 验证：internal/adapter/detail_hub_cache_test.go 模拟 Hub 0.1.24 的详情缓存与校验，覆盖计划模式开关、缓存中的旧值、终态事件与 approval.resolve 的两种写入顺序，以及轮询事件；一致性驱动检查详情不含 conversation_id。
+- **D15 合并回复进度事件**（依据：Panel 端到端检查，再对照 Hub 0.1.24 的源码，都在 internal/bridge/ 下）：
+  - 现象：Panel 端到端检查的 s11 中，一轮 1091 个字符的回复，插件在 1.1 秒内推送约 587 个 session.updated（running）进度事件，载荷约 0.5 MB。每个事件都带截至当时的回复文本（至多 600 个字符），超过 600 个字符之后各事件的文本完全相同。Panel 的渲染比实际进度晚约 7 秒，中断请求比点击晚约 6 秒到达 Hub。
+  - 依据：对 Panel 发起的运行，router.go 的 waitForNativeRun 另开一个订阅并调用 waitForRun；handleNativeEvent 为每个进度事件写一行数据库（insertEvent），发一条对话事件（emitConversationEvent）与一条任务事件（emitTaskEvent）。对话事件中助手消息的 ID 在同一次运行中固定为 `assistant:<request_id>`，正文取 payload.text（没有时取 summary）整段替换（conversation_events.go 的 buildConversationEventEnvelope），不是增量；终态由 handleWaitResult 处理。Hub 不依赖逐片段的事件，合并只少了中间状态。
+  - 决定：同一会话的回复片段进度事件（不带工具步骤、detail_snapshot 与 session_hint 的 session.updated）合并推送（插件的 internal/adapter/subscribe.go 中的 publishReplyProgress）：
+    1. 静默之后的第一条立即推送，并开始 200 毫秒的窗口；窗口内只保留最新的一条。窗口结束时，如果有待推送的一条，且可见内容（type、status、summary 与 payload，忽略事件 ID 与 CreatedAt）与上次推送的不同，就推送它并开始下一个窗口，否则丢弃它并回到静默。因此每个窗口至多一条，回复的变化最晚在 200 毫秒后推出，仍满足需求 13.1 的 1 秒上限；只有回复片段的 Turn，回复进度事件至多 2 + floor(时长 / 200 ms) 条。
+    2. 同一会话的其他事件（包括轮询的 session.info、session.deleted 与终态事件）推送之前，先推出待推送的那条，同一会话的事件顺序不变。
+    3. run.started、工具步骤、审批、run.* 与目录事件不合并，工具步骤的状态变化一个不丢。
+    4. 终态事件推送之后，该 Turn 的回复进度一律丢弃；会话的最后一个订阅结束或 adapter.close 时，丢弃待推送的那条并停止窗口。
+    5. Live 历史流不变：history.go 已按流节流（historyLiveInterval 为 200 毫秒，可见内容没有变化时不推送，Turn 结束时立即推送），没有逐片段推送。
+  - 验证：internal/adapter/subscribe_coalesce_test.go 在手动时钟上检查 300 个片段的突发恰好产生 2 条回复进度事件（静默之后的第一条与终态之前推出的一条），以及窗口、内容比较、其他事件之前先推出、终态之后不再推送、退订与关闭时丢弃、多会话互不影响。一致性驱动新增第 9 步“回复片段的突发”（驱动共 21 步）：会话 A 收到 300 个没有间隔的回复片段，回复进度事件少于片段数且不超过 2 + 耗时/200 毫秒条，文本只增不减，终态之前的最后一条是完整回复。
+
+“Kiro CLI 3.8.0 复核”一节“留到下一个检查点的事项”中，第 2、3 项不需要改代码，已作为已知限制写入 README（第 18、19 条）。
 
 ## 夹具清单与格式
 
