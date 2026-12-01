@@ -1,0 +1,837 @@
+{
+  "method": "_kiro/session/history",
+  "scenario": "完成过 Turn 的会话的历史，含分页",
+  "status": "已实测",
+  "kiroVersion": "3.8.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p2.session_history_approval_pending",
+      "proc": "p2",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 3,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_after_turn_approval",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 6,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_full",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 4,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_walk.limit1.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {
+        "limit": 1,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_before_turn_end.limit2.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 5,
+      "request": {
+        "beforeMessageId": "f63c3300-8b86-46f1-bac9-f74cd42b847b-turn-end",
+        "limit": 2,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": true,
+        "oldestLoadedMessageId": "0f63630d-8db6-4cb9-a739-19e74141cce3",
+        "updates": [
+          {
+            "_meta": {
+              "kiro": {
+                "messageId": "0f63630d-8db6-4cb9-a739-19e74141cce3",
+                "timestamp": "2026-12-01T05:46:27.975Z",
+                "userMessageTag": "prompt_3d1f2abc-79b4-4834-94fc-e0ab75917d16"
+              }
+            },
+            "content": {
+              "text": "<占位：用户消息>",
+              "type": "text"
+            },
+            "sessionUpdate": "user_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "boundarySource": "observed",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "kind": "turn_start",
+                "messageId": "f63c3300-8b86-46f1-bac9-f74cd42b847b-turn-start",
+                "timestamp": "2026-12-01T05:46:28.022Z",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "turnStart": true,
+                "userMessageTag": "prompt_3d1f2abc-79b4-4834-94fc-e0ab75917d16"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "messageId": "toolu_bdrk_016G23vxJYDN2mYAZ1vergfs-call",
+                "timestamp": "2026-12-01T05:46:30.050Z",
+                "toolOrigin": "default",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "kind": "execute",
+            "rawInput": {
+              "command": "echo hello > acpprobe.txt",
+              "description": "Write hello to acpprobe.txt"
+            },
+            "sessionUpdate": "tool_call",
+            "status": "pending",
+            "title": "Write hello to acpprobe.txt",
+            "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "contextUsage": {
+                  "usagePercentage": 0.73389995
+                },
+                "kind": "context_usage",
+                "usagePercentage": 0.73389995
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "_meta": {
+                  "kiro": {
+                    "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                    "askKind": "tool_call_approval",
+                    "command": "echo hello > acpprobe.txt",
+                    "consent": {
+                      "askType": "implicit",
+                      "capability": "shell",
+                      "resource": "echo hello > acpprobe.txt",
+                      "scopes": [
+                        "session",
+                        "workspace",
+                        "user"
+                      ],
+                      "triggeringResource": "echo hello > acpprobe.txt",
+                      "workspaceRoot": "/workspace/project"
+                    },
+                    "consentRound": 1,
+                    "requester": {
+                      "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                    },
+                    "toolId": "run_command"
+                  }
+                },
+                "consentRound": 1,
+                "interactionType": "tool_approval",
+                "kind": "pending_interaction",
+                "options": [
+                  {
+                    "kind": "allow_once",
+                    "name": "Allow",
+                    "optionId": "accept"
+                  },
+                  {
+                    "kind": "allow_always",
+                    "name": "Always allow",
+                    "optionId": "always-accept"
+                  },
+                  {
+                    "kind": "reject_once",
+                    "name": "Deny",
+                    "optionId": "reject"
+                  },
+                  {
+                    "kind": "reject_always",
+                    "name": "Always deny",
+                    "optionId": "always-reject"
+                  }
+                ],
+                "pendingInteraction": {
+                  "_meta": {
+                    "kiro": {
+                      "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                      "askKind": "tool_call_approval",
+                      "command": "echo hello > acpprobe.txt",
+                      "consent": {
+                        "askType": "implicit",
+                        "capability": "shell",
+                        "resource": "echo hello > acpprobe.txt",
+                        "scopes": [
+                          "session",
+                          "workspace",
+                          "user"
+                        ],
+                        "triggeringResource": "echo hello > acpprobe.txt",
+                        "workspaceRoot": "/workspace/project"
+                      },
+                      "consentRound": 1,
+                      "requester": {
+                        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                      },
+                      "toolId": "run_command"
+                    }
+                  },
+                  "interactionType": "tool_approval",
+                  "options": [
+                    {
+                      "kind": "allow_once",
+                      "name": "Allow",
+                      "optionId": "accept"
+                    },
+                    {
+                      "kind": "allow_always",
+                      "name": "Always allow",
+                      "optionId": "always-accept"
+                    },
+                    {
+                      "kind": "reject_once",
+                      "name": "Deny",
+                      "optionId": "reject"
+                    },
+                    {
+                      "kind": "reject_always",
+                      "name": "Always deny",
+                      "optionId": "always-reject"
+                    }
+                  ],
+                  "question": "echo hello > acpprobe.txt",
+                  "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+                },
+                "question": "echo hello > acpprobe.txt",
+                "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "messageId": "steer-fd5238cf-9d0d-47ec-9879-bb134397cea8",
+                "source": "steer",
+                "timestamp": "2026-12-01T05:46:40.446Z"
+              }
+            },
+            "content": {
+              "text": "<占位：引导消息>",
+              "type": "text"
+            },
+            "sessionUpdate": "user_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "_meta": {
+                  "kiro": {
+                    "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                    "askKind": "tool_call_approval",
+                    "consentOutcome": {
+                      "applied": false,
+                      "scope": "invocation"
+                    },
+                    "requester": {
+                      "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                    }
+                  }
+                },
+                "consentRound": 1,
+                "interactionResolved": {
+                  "_meta": {
+                    "kiro": {
+                      "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                      "askKind": "tool_call_approval",
+                      "consentOutcome": {
+                        "applied": false,
+                        "scope": "invocation"
+                      },
+                      "requester": {
+                        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                      }
+                    }
+                  },
+                  "outcome": "selected",
+                  "selectedOption": "accept",
+                  "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+                },
+                "kind": "interaction_resolved",
+                "outcome": "selected",
+                "selectedOption": "accept",
+                "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "messageId": "toolu_bdrk_016G23vxJYDN2mYAZ1vergfs-result",
+                "timestamp": "2026-12-01T05:46:41.688Z",
+                "toolOrigin": "default",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "content": [
+              {
+                "content": {
+                  "text": "<占位：工具输出>",
+                  "type": "text"
+                },
+                "type": "content"
+              }
+            ],
+            "kind": "execute",
+            "rawOutput": "Output:\n\n\nExit Code: 0",
+            "sessionUpdate": "tool_call_update",
+            "status": "completed",
+            "title": "Write hello to acpprobe.txt",
+            "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "messageId": "b427754a-c537-4d6e-9335-0080f09fd360-say",
+                "timestamp": "2026-12-01T05:46:44.352Z",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "content": {
+              "text": "<占位：助手回复片段>",
+              "type": "text"
+            },
+            "sessionUpdate": "agent_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "contextUsage": {
+                  "usagePercentage": 0.77669996
+                },
+                "kind": "context_usage",
+                "usagePercentage": 0.77669996
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "elapsedTime": 16348,
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "kind": "turn_completion",
+                "messageId": "f63c3300-8b86-46f1-bac9-f74cd42b847b-usage",
+                "promptTurnSummaries": [
+                  {
+                    "unit": "credit",
+                    "unitPlural": "credits",
+                    "usage": 0.06583256053067993,
+                    "usedTools": [
+                      "execute_pwsh"
+                    ]
+                  }
+                ],
+                "requestIds": [
+                  "00000000-0000-4000-8000-000000000000",
+                  "00000000-0000-4000-8000-000000000000"
+                ],
+                "status": "success",
+                "timestamp": "2026-12-01T05:46:44.391Z",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_history_before_turn_end.limit2.page2",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "beforeMessageId": "0f63630d-8db6-4cb9-a739-19e74141cce3",
+        "limit": 2,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_ea6ffd7a-68b7-4ff2-bd5e-deaf6606a7b8",
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_before_turn_end_limit100",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 3,
+      "request": {
+        "beforeMessageId": "f63c3300-8b86-46f1-bac9-f74cd42b847b-turn-end",
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_ea6ffd7a-68b7-4ff2-bd5e-deaf6606a7b8",
+        "updates": [
+          {
+            "_meta": {
+              "kiro": {
+                "messageId": "0f63630d-8db6-4cb9-a739-19e74141cce3",
+                "timestamp": "2026-12-01T05:46:27.975Z",
+                "userMessageTag": "prompt_3d1f2abc-79b4-4834-94fc-e0ab75917d16"
+              }
+            },
+            "content": {
+              "text": "<占位：用户消息>",
+              "type": "text"
+            },
+            "sessionUpdate": "user_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "boundarySource": "observed",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "kind": "turn_start",
+                "messageId": "f63c3300-8b86-46f1-bac9-f74cd42b847b-turn-start",
+                "timestamp": "2026-12-01T05:46:28.022Z",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "turnStart": true,
+                "userMessageTag": "prompt_3d1f2abc-79b4-4834-94fc-e0ab75917d16"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "messageId": "toolu_bdrk_016G23vxJYDN2mYAZ1vergfs-call",
+                "timestamp": "2026-12-01T05:46:30.050Z",
+                "toolOrigin": "default",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "kind": "execute",
+            "rawInput": {
+              "command": "echo hello > acpprobe.txt",
+              "description": "Write hello to acpprobe.txt"
+            },
+            "sessionUpdate": "tool_call",
+            "status": "pending",
+            "title": "Write hello to acpprobe.txt",
+            "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "contextUsage": {
+                  "usagePercentage": 0.73389995
+                },
+                "kind": "context_usage",
+                "usagePercentage": 0.73389995
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "_meta": {
+                  "kiro": {
+                    "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                    "askKind": "tool_call_approval",
+                    "command": "echo hello > acpprobe.txt",
+                    "consent": {
+                      "askType": "implicit",
+                      "capability": "shell",
+                      "resource": "echo hello > acpprobe.txt",
+                      "scopes": [
+                        "session",
+                        "workspace",
+                        "user"
+                      ],
+                      "triggeringResource": "echo hello > acpprobe.txt",
+                      "workspaceRoot": "/workspace/project"
+                    },
+                    "consentRound": 1,
+                    "requester": {
+                      "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                    },
+                    "toolId": "run_command"
+                  }
+                },
+                "consentRound": 1,
+                "interactionType": "tool_approval",
+                "kind": "pending_interaction",
+                "options": [
+                  {
+                    "kind": "allow_once",
+                    "name": "Allow",
+                    "optionId": "accept"
+                  },
+                  {
+                    "kind": "allow_always",
+                    "name": "Always allow",
+                    "optionId": "always-accept"
+                  },
+                  {
+                    "kind": "reject_once",
+                    "name": "Deny",
+                    "optionId": "reject"
+                  },
+                  {
+                    "kind": "reject_always",
+                    "name": "Always deny",
+                    "optionId": "always-reject"
+                  }
+                ],
+                "pendingInteraction": {
+                  "_meta": {
+                    "kiro": {
+                      "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                      "askKind": "tool_call_approval",
+                      "command": "echo hello > acpprobe.txt",
+                      "consent": {
+                        "askType": "implicit",
+                        "capability": "shell",
+                        "resource": "echo hello > acpprobe.txt",
+                        "scopes": [
+                          "session",
+                          "workspace",
+                          "user"
+                        ],
+                        "triggeringResource": "echo hello > acpprobe.txt",
+                        "workspaceRoot": "/workspace/project"
+                      },
+                      "consentRound": 1,
+                      "requester": {
+                        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                      },
+                      "toolId": "run_command"
+                    }
+                  },
+                  "interactionType": "tool_approval",
+                  "options": [
+                    {
+                      "kind": "allow_once",
+                      "name": "Allow",
+                      "optionId": "accept"
+                    },
+                    {
+                      "kind": "allow_always",
+                      "name": "Always allow",
+                      "optionId": "always-accept"
+                    },
+                    {
+                      "kind": "reject_once",
+                      "name": "Deny",
+                      "optionId": "reject"
+                    },
+                    {
+                      "kind": "reject_always",
+                      "name": "Always deny",
+                      "optionId": "always-reject"
+                    }
+                  ],
+                  "question": "echo hello > acpprobe.txt",
+                  "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+                },
+                "question": "echo hello > acpprobe.txt",
+                "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "messageId": "steer-fd5238cf-9d0d-47ec-9879-bb134397cea8",
+                "source": "steer",
+                "timestamp": "2026-12-01T05:46:40.446Z"
+              }
+            },
+            "content": {
+              "text": "<占位：引导消息>",
+              "type": "text"
+            },
+            "sessionUpdate": "user_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "_meta": {
+                  "kiro": {
+                    "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                    "askKind": "tool_call_approval",
+                    "consentOutcome": {
+                      "applied": false,
+                      "scope": "invocation"
+                    },
+                    "requester": {
+                      "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                    }
+                  }
+                },
+                "consentRound": 1,
+                "interactionResolved": {
+                  "_meta": {
+                    "kiro": {
+                      "askId": "pr-fb7b7268-7d7f-4e3e-a58c-60b7e468837a",
+                      "askKind": "tool_call_approval",
+                      "consentOutcome": {
+                        "applied": false,
+                        "scope": "invocation"
+                      },
+                      "requester": {
+                        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+                      }
+                    }
+                  },
+                  "outcome": "selected",
+                  "selectedOption": "accept",
+                  "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+                },
+                "kind": "interaction_resolved",
+                "outcome": "selected",
+                "selectedOption": "accept",
+                "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "messageId": "toolu_bdrk_016G23vxJYDN2mYAZ1vergfs-result",
+                "timestamp": "2026-12-01T05:46:41.688Z",
+                "toolOrigin": "default",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "content": [
+              {
+                "content": {
+                  "text": "<占位：工具输出>",
+                  "type": "text"
+                },
+                "type": "content"
+              }
+            ],
+            "kind": "execute",
+            "rawOutput": "Output:\n\n\nExit Code: 0",
+            "sessionUpdate": "tool_call_update",
+            "status": "completed",
+            "title": "Write hello to acpprobe.txt",
+            "toolCallId": "run_command_toolu_bdrk_016G23vxJYDN2mYAZ1vergfs"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "messageId": "b427754a-c537-4d6e-9335-0080f09fd360-say",
+                "timestamp": "2026-12-01T05:46:44.352Z",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "content": {
+              "text": "<占位：助手回复片段>",
+              "type": "text"
+            },
+            "sessionUpdate": "agent_message_chunk"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "contextUsage": {
+                  "usagePercentage": 0.77669996
+                },
+                "kind": "context_usage",
+                "usagePercentage": 0.77669996
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "elapsedTime": 16348,
+                "executionId": "f63c3300-8b86-46f1-bac9-f74cd42b847b",
+                "kind": "turn_completion",
+                "messageId": "f63c3300-8b86-46f1-bac9-f74cd42b847b-usage",
+                "promptTurnSummaries": [
+                  {
+                    "unit": "credit",
+                    "unitPlural": "credits",
+                    "usage": 0.06583256053067993,
+                    "usedTools": [
+                      "execute_pwsh"
+                    ]
+                  }
+                ],
+                "requestIds": [
+                  "00000000-0000-4000-8000-000000000000",
+                  "00000000-0000-4000-8000-000000000000"
+                ],
+                "status": "success",
+                "timestamp": "2026-12-01T05:46:44.391Z",
+                "turnId": "f63c3300-8b86-46f1-bac9-f74cd42b847b"
+              }
+            },
+            "sessionUpdate": "session_info_update"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_history_before_user_message",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "beforeMessageId": "0f63630d-8db6-4cb9-a739-19e74141cce3",
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_ea6ffd7a-68b7-4ff2-bd5e-deaf6606a7b8",
+        "updates": []
+      }
+    },
+    {
+      "step": "p1.session_history_after_p3_load",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 3,
+      "request": {
+        "limit": 1,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p4.session_history_after_load",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 3,
+      "request": {
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "updates": []
+      }
+    },
+    {
+      "step": "p4.session_history_before_replay_window",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {
+        "beforeMessageId": "0f63630d-8db6-4cb9-a739-19e74141cce3",
+        "limit": 100,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_ea6ffd7a-68b7-4ff2-bd5e-deaf6606a7b8",
+        "updates": []
+      }
+    },
+    {
+      "step": "p4.session_history_walk_before_replay_window.limit2.page1",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {
+        "beforeMessageId": "0f63630d-8db6-4cb9-a739-19e74141cce3",
+        "limit": 2,
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "hasMore": false,
+        "oldestLoadedMessageId": "context_snapshot_ea6ffd7a-68b7-4ff2-bd5e-deaf6606a7b8",
+        "updates": []
+      }
+    }
+  ]
+}

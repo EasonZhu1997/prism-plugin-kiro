@@ -457,3 +457,98 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 - notifications 是响应之前到达的完整 JSON-RPC 消息，notificationsAfterResponse 是响应之后、收尾窗口内到达的消息。
 - 进程名：p1 为主进程；p2、p3 是在 Turn 进行中及空闲时加载同一会话的其他进程；p4 是不加载会话就读取历史、重命名与删除，最后重新加载的全新进程；p6 是会话被占用时发 prompt 的进程。
 - 脱敏规则：会话 ID 换成 `sess_0000000N-0000-4000-8000-00000000000N`（会话 A 为 1，会话 B 为 2，其余为合成会话）；工作目录换成 `/workspace/project`，合成会话为 `/workspace/example-N`；家目录写作 `~`，系统临时目录写作 `<临时目录>`；会话标题、消息正文、思考、工具输出与文件内容写作 `<占位：…>`，图片数据写作 `<占位：base64 数据>`；服务端请求 ID 换成全零 UUID；`_kiro/*` 通知只保留顶层键与取值类型（`_kiro/sessions/changed` 保留结构）；配置状态与命令目录只保留结构与简单取值。消息 ID、turnId、executionId 与工具调用 ID 是随机值，原样保留。sanitize 子命令在写出前检查会话 ID、标题、工作目录、本机路径、用户名、主机名、邮箱、令牌、ARN、疑似 AWS 账号 ID 与授权 URL，检查不通过时不写出。
+
+## Kiro CLI 3.8.0 复核（2026-12-01）
+
+2026-12-01 10:36 本机 kiro-cli 自动升级到 3.8.0（`kiro-cli --version` 输出 `kiro-cli 3.8.0`，可执行文件的 FileVersion 也是 3.8.0）。复核在同一台 Windows x64 机器上以管理员身份、已登录状态运行 conformance/acpprobe，共两轮：
+
+- 演练：`-no-prompt`，0 个 prompt。
+- 正式探测：`-prompts approval -max-prompts 1`，1 个 prompt：会话 A 的 autopilot 设为 off 后，让 agent 在一次性项目目录执行 `echo hello > acpprobe.txt`，触发审批；审批待处理期间持有会话的进程调用一次 `_session/steer`（短文本）。
+
+两轮各创建会话 A、B、C、D、E，共 10 个，结束时全部删除；启动的 7 个 kiro-cli 进程及其 node 子进程都在关闭 stdin 后自行退出，没有强制结束。session/list 只读，没有加载其他会话。原始帧写在仓库之外（系统临时目录下的 `prism-kiro-delivery/probe-3.8.0-20261201-1338-noprompt/` 与 `prism-kiro-delivery/probe-3.8.0-20261201-1346/`）。对照基准是 2026-11-29 三轮 3.7.0 探测的原始记录与上文各节。
+
+旁证（已实测，文件比对）：3.8.0 的内置引擎目录（`%LOCALAPPDATA%\Kiro-Cli\kas\3.8.0-<hash>\`）与 3.7.1 的同名目录都是 1118 个文件，SHA-256 逐一相同，ACP 服务端（@kiro/agent 的 acp-server.js）没有变化；变化只在 kiro-cli.exe 本身。
+
+### 影响设计的差异
+
+没有。D1–D13 依据的形状与行为在 3.8.0 上逐项与 3.7.x 相同，见下文“逐项对比”。
+
+本次另外实测到几项与版本无关、和设计假设不完全相符的行为，列在下一小节，留到下一个检查点报告。其中第 1 项需要改插件的历史组装，其余各项不需要改代码。
+
+### 留到下一个检查点的事项（新实测，与版本无关）
+
+1. **引导消息会进入会话正文**（已实测）。`_session/steer` 仍未公布，插件按 D10 不调用它；但 Kiro 自带客户端会用它（Turn 进行中用户继续输入时），这样的会话在回放与 `_kiro/session/history` 中多出两条 `user_message_chunk`，都没有 userMessageTag：
+   - 引导消息本身：`_meta.kiro.source` 为 steer，messageId 形如 `steer-<uuid>`，位于投递时的位置（本次在 pending_interaction 与 interaction_resolved 之间，也就是同一个 Turn 的中间）。
+   - Turn 结束后写入的边界标记：source 同样为 steer，messageId 形如 `steering_boundary_<uuid>`，文本为空，`_meta.kiro.steeringClearedIds` 列出已清除的引导消息。
+
+   设计（R17.3、D8）假设每个 Turn 只有一条用户消息。插件现在的历史分段（internal/adapter/history.go 的 historySegments）遇到 messageId 不同的用户消息就开始新的 Turn，这样的一个 Turn 会显示成三段：用户消息与等待中的工具调用、以引导消息为“用户消息”的回复、一段空白。建议的改动（本次没有改 internal/**）：internal/kiro/types.go 的 `_meta.kiro` 结构增加 source 与 steeringClearedIds；historySegments 把 source 为 steer 的用户消息并入当前 Turn（可以作为补充说明显示），跳过边界标记；Fake 的回放与历史补上这两种条目。夹具：`kiro-3.8.0/session_load_replay_limit.json`、`kiro-3.8.0/kiro_session_history_with_turns.json`。
+2. **不持有会话的进程可以切换配置项**（已实测）。会话 A 被 p1 持有（空闲）时，p3 加载后调用 session/set_config_option，把 autopilot 从 off 改为 on，成功（两轮分别 9 与 14 毫秒），响应与随后的 config_option_update 与持有方调用时相同；新值写入会话，p1 关闭后重新加载仍为 on；p1 没有收到 config_option_update 或 `_kiro/sessions/changed`。设计中“切换若返回 SessionHeldElsewhereError（未实测）”的分支因此不会由 set_config_option 触发，保留为防御代码即可。可能的影响：Prism 对正在其他 Kiro 客户端打开的会话切换模型、推理强度或权限时，那个客户端内存中的设置不会随之更新（Kiro IDE 是否用同一套占用机制仍未测）。非持有方调用 session/set_mode 没有测试。夹具：`kiro-3.8.0/session_lease_probe.json`。
+3. **进程内第一次 session/new 可能还没有模型目录**（已实测一次）。正式探测中，kiro-cli 启动约 4 秒后的第一次 session/new，响应的 configOptions 没有 model，因此也没有 effortLevel；约 0.8 秒后的 config_option_update 才带上含 model 的完整列表。演练与 3.7.0 的各轮中，第一次 session/new 的响应都已有 model。推测模型目录在进程启动后从服务端异步获取。插件的 Option_Catalog 随 config_option_update 刷新（R13.4），不受影响；可能受影响的是 kiro-cli 刚启动后立即开始的草稿：D11 按 session/new 之后当时的目录应用推理强度，目录还没有 effortLevel 时只记警告、不应用；目录到达之前 `_meta.kiro.modelId` 是否生效没有测试。夹具：`kiro-3.8.0/session_new.json` 的 p1.session_new。
+4. **session/new 接受 `_meta.kiro.effortLevel`**（已实测）。以 `{"modelId":"claude-opus-5.5","effortLevel":"low"}` 新建的会话 E，effortLevel 的 currentValue 为 low（该模型默认 medium），会话清单 `_meta` 中多出 effortLevel，`_meta._meta.kiro` 回显请求。D11 中“`_meta.kiro.effortLevel` 未经测试”现在有了实测结果；D11 先 session/new、再用 session/set_config_option 应用推理强度的做法仍然成立，不需要改。夹具：`kiro-3.8.0/session_new.json` 的 p1.session_new_with_effort。
+5. **完整回放时也有 replayWindow**（已实测）。带 replayLimit 加载一个没有更早内容的会话（演练中的会话 A）时，响应的 `_meta.replayWindow` 为 `{"hasMore":false,"remainingOlder":0}`，没有 oldestLoadedMessageId；上文写的是“有更早的行时另有 replayWindow”。插件把 hasMore 为 false 视为已读完（internal/adapter/body.go），不需要改；Fake 在这种情况下省略 replayWindow，插件同样接受。
+6. **对 3.7.x 记录的补充**（已实测，3.7.0 原始记录）。22 个模型的目录、其中 13 个模型的 hasEffort 为 true，以及 claude-opus-5.5 的 effortLevel，在 2026-11-29 的 3.7.0 探测中就已出现：当天 19:33 的演练与 19:47 的第一轮是 8 个模型、hasEffort 都为 false，21:12 起的演练与两轮正式探测都是 22 个模型。现有夹具 session_new.json（kiroVersion 3.7.0）本身就是 22 个模型。上文 session/new 一节与 D3、D11 中“3.7.0 没有 effortLevel，3.7.1 起按模型出现”的说法，应理解为模型目录由服务端下发、随时间与账号变化，与 CLI 版本无关。设计按每次收到的完整 configOptions 处理，不受影响。
+
+### 逐项对比
+
+- **传输与进程**：与 3.7.x 相同（已实测）。stderr 只有两行提权警告；stdout 每行一个 JSON-RPC 对象，没有无法解析的行；initialize 在 0.95 到 1.37 秒内返回，仍在 D12 的 5 秒冷启动等待之内；每个 kiro-cli 进程有一个 node.exe 子进程；关闭 stdin 后 35 到 58 毫秒退出。入站请求只有 session/request_permission。
+- **initialize**：与 3.7.x 相同（已实测）。结果只有 protocolVersion、agentCapabilities 与 authMethods，没有 agentInfo；loadSession 为 true；promptCapabilities 为 image 与 embeddedContext；sessionCapabilities 为 list、delete、close 与 fork；authMethods 同为 aws-builder-id 与 aws-iam-identity-center；`_meta.kiro` 的键与取值相同。Extension_Method_List 与 3.7.0 逐项相同（55 个，顺序也相同）：不含 `_session/steer` 与 `_session/steer/clear`，没有释放占用的扩展方法，`_kiro/session/history`、`_kiro/session/rename` 与 `_kiro/session/delete` 的名称不变。D10、需求 16.6 与 16.10 不受影响。
+- **-32000 错误**：会话占用冲突的形状与 3.7.x 相同（已实测，触发于 `_session/steer/clear`）：code 为 -32000，data 为 `{"errorType":"SessionHeldElsewhereError","retryErrorType":"CLIENT_ERROR"}`，message 与 3.7.0 中被拒的 prompt 是同一模板，括号中的 pid 是持有方内置引擎进程的 pid（与该进程日志目录名中的 pid 相同），不是 kiro-cli 的 pid。session/prompt 的冲突没有重测（本次只有 1 个 prompt）；按引擎代码，两者的错误由同一个构造函数生成（推测（源码））。额度用尽与认证错误没有触发（推测，同 3.7.x）。D1、D6 不受影响。
+- **session/list**：与 3.7.x 相同（已实测）。params 为 `{}`；结果只有 sessions 一个键，一页，没有 nextCursor；探针会话的条目与 3.7.0 逐键相同；source 只有 local，agentMode 有 vibe、spec、quick-spec。会话 A 的状态在 p1 中依次为 idle、in_progress、waiting_on_user、in_progress、idle（取自 `_kiro/sessions/changed` 与 focus_update）；审批待处理时 p1 的 session/list 为 waiting_on_user，同一时刻 p2 的为 idle，仍只反映本进程。条目中没有占用信息。其他客户端创建的会话另有 `_meta.kiro.nonInteractive`、`settings.codeReview.enabled`、`settings.memory.mode`、`settings.memory.reflection` 与 `settings.universalBackgroundTool.enabled` 等可选字段，插件忽略。D5、需求 8.11 不受影响。
+- **_kiro/configuration/getState**：与 3.7.x 相同（已实测）。connection 视图 30 个设置项、session 视图 33 个，krn 与 3.7.0 正式探测逐项相同；仍不含模型、模式或推理强度目录。
+- **session/new**：与 3.7.x 相同（已实测），另见上一小节第 3、4 项。modes 与 mode 配置项同为 vibe（显示名 Default）、spec、quick-spec、bug-fix、plan、autonomous 与 semantic_reviewer；configOptions 的顺序为 mode、model、effortLevel（当前模型支持时）、memoryReflection、autopilot、sessionToolsMessaging、contentCollection；model 默认 auto，共 22 个，其中 13 个的 `_meta.kiro.hasEffort` 为 true，并带 effortLevels、defaultEffortLevel 与 effortSchemaPath（output_config）；claude-opus-5.5 的 effortLevel 配置项 category 为 thought_level，取值 low、medium、high、xhigh（显示名 xHigh）、max，默认 medium；auto 没有 effortLevel。autopilot 为 on 或 off，默认 on，把会话 A 改为 off 不影响随后新建的会话。`_meta.kiro` 的 modeId 与 modelId 被接受。30 到 91 毫秒返回。D4、D7、D11 不受影响。
+- **session/set_config_option**：与 3.7.x 相同（已实测），另见第 2 项。响应为完整的 configOptions，随后一条 config_option_update，6 到 14 毫秒；会话 B 从 claude-opus-5.5 切到 auto 后，effortLevel 从列表中消失。
+- **session/set_mode**：与 3.7.x 相同（已实测）。响应为 `{}`，随后 available_commands_update、config_option_update（mode 的 currentValue 变为新模式）、session_info_update（context_usage）与 `_kiro/policy/changed`、`_kiro/tools/didChange`、`_kiro/steering/documents_changed`；没有 current_mode_update；模式写入会话，重新加载后与 session/list 中都是 quick-spec。
+- **session/prompt 与流式更新**：与 3.7.x 相同（已实测）。请求的内容字段为 prompt；成功响应只有 `{"stopReason":"end_turn"}`，Turn 耗时 16.4 秒（其中约 11.3 秒是探针故意推迟回复审批）。时间点（相对写出 prompt）：config_option_update 7 毫秒、user_message_id_assigned 24 毫秒、turn_start 66 毫秒、tool_call 2088 毫秒、审批请求与 pending_interaction 2208 毫秒；回复审批后约 9 毫秒收到 interaction_resolved；tool_call_update 依次为 in_progress（两次）与 completed；turn_end 比响应早 12 毫秒。没有回显 user_message_chunk。这次回复没有 agent_thought_chunk（是否思考取决于模型，3.7.0 的 cancel 场景有 206 个）。回复片段的统计见下文。
+- **session/request_permission**：与 3.7.x 相同（已实测）。toolCall 的 title 是命令文本；options 为 accept（allow_once）、always-accept（allow_always）、reject（reject_once）与 always-reject（reject_always）；`_meta.kiro` 有 toolId、command、consent、consentRound、askId、askKind（tool_call_approval）与 requester；consent 有 capability、resource、askType（implicit）、triggeringResource、workspaceRoot 与 scopes（session、workspace、user），仍没有 persistableConsent。一次性允许的回复被接受。D9 不受影响。
+- **session_info_update 的 kind**：与 3.7.x 相同（已实测），另外实测到上文推测的 steering_queued、steering_injected 与 steering_cleared：steering_queued 在 steer 的响应之前到达，`_meta.kiro` 有 messageId 与 content（引导消息原文）；steering_injected 在工具结果之后、回复之前到达，字段相同；steering_cleared 在 turn_end 之后、响应之前到达，`_meta.kiro.messageIds` 列出清除的引导消息。插件把它们当作其他 kind 忽略，它们也不算 Prompt_Acknowledgement。
+- **_session/steer**：仍未公布（已实测），D10 不变。引擎实际会处理它（已实测）：请求为 `{"sessionId","message"}`，持有会话的进程在审批待处理时调用，6 毫秒返回 `{"queued":true,"messageId":"steer-<uuid>"}`，引导消息在工具结果之后注入同一个 Turn，agent 的回复回应了它；不持有会话的进程调用时以 SessionHeldElsewhereError 被拒（与 `_session/steer/clear` 相同）。与 inferred.json 和 Fake 的推测相比多了 messageId；按引擎代码，没有进行中的 Turn 时同样返回 queued 为 true，消息留到下一个 Turn，而 Fake 返回 queued 为 false（推测（源码））。插件只读 queued，形状兼容。引导消息会持久化为用户消息，见上一小节第 1 项。夹具：`kiro-3.8.0/session_steer.json`、`kiro-3.8.0/session_prompt_end_turn.json`。
+- **_kiro/session/history**：与 3.7.x 相同（已实测）。不带游标时返回空；以 turn_end 的 messageId 为游标、limit 为 2 时返回 11 条，hasMore 为 true，oldestLoadedMessageId 为用户消息，以它为游标的下一页 0 条，窗口仍对齐到消息边界；元素不带 replay 标记；在没有加载该会话的全新进程中第一次调用 114 到 128 毫秒。D8 不受影响，另见第 1 项。
+- **session/load 与回放**：与 3.7.x 相同（已实测），另见第 5 项。9 到 120 毫秒返回，不回显 sessionId；回放的每条更新带 `_meta.kiro.replay: true`，同时推送的状态更新（响应之前的 config_option_update 与 focus_update，响应之后的 context_usage 与 available_commands_update）不带标记。replayLimit 为 4 时 replayWindow 为 `{"hasMore":true,"remainingOlder":1,"oldestLoadedMessageId":"<用户消息 ID>"}`，以该 ID 为游标的 history 返回 0 条。另一个进程的 Turn 进行中时加载，回放末尾仍是合成收尾：status 为 failed、messageId 以 `-result-synthetic` 结尾的 tool_call_update，以及 boundarySource 为 recovered、stopReason 为 cancelled、messageId 以 `-turn-end-synthetic` 结尾的 turn_end；加载后 5 秒内没有收到该 Turn 的更新或审批。
+- **会话占用与 session/close**：与 3.7.x 相同（已实测）。加载被占用的会话总是成功（Turn 进行中 16 毫秒，空闲时 93 到 120 毫秒）；第二个进程没有接管会话：Turn 进行中与空闲时，它调用需要写入租约的 `_session/steer/clear` 都以 SessionHeldElsewhereError 被拒（7 到 11 毫秒）；p1 对会话 session/close 之后，p3 重新加载再调用同一方法成功（`{"cleared":true,"messageIds":[]}`），说明 session/close 释放占用。释放占用的方法仍只有标准的 session/close。D1、D2 不受影响。
+- **_kiro/session/rename**：与 3.7.x 相同（已实测）。响应 `{"success":true}`，5 到 8 毫秒；会话已加载时随后有 `_kiro/sessions/changed` 与 focus_update；在没有加载该会话的全新进程中同样成功，这次没有通知（3.7.0 正式探测 2 也是如此）。
+- **session/delete 与 _kiro/session/delete**：与 3.7.x 相同（已实测）。标准方法返回 `{}`，扩展方法返回 `{"success":true}`；已加载与未加载的会话都能删除，16 到 39 毫秒，随后推送 `_kiro/sessions/changed`。
+- **其他通知**：与 3.7.x 相同（已实测），仍是“其他通知”表中的 10 个 `_kiro/*` 方法，插件全部忽略。
+- **V2 agent 配置自动升级**：与 3.7.x 相同（已实测）。`kiro-cli settings chat.enableAutoAgentUpgrade` 仍输出 “No value associated with chat.enableAutoAgentUpgrade”（退出码 1），即未设置；探针没有修改该设置；所有 `acp --agent-engine=v3` 启动的 stderr 都没有与升级相关的输出。
+
+### 回复片段的数量与时间跨度（供进度事件合并参考）
+
+时间相对写出 prompt；间隔是相邻两个片段到达时间之差，相隔超过 1 秒算新的一段输出。
+
+| 记录 | 片段 | 首个 | 末个 | 跨度 | 相邻间隔 | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3.8.0 approval 的回复 | 32 个 agent_message_chunk，148 个字符 | 15425 ms | 16345 ms | 920 ms | 中位数 0 ms，p90 116 ms，最大 296 ms；一段 | 回复同时回应了引导消息，比一句话的回复长；没有思考片段 |
+| 3.7.0 approval 的回复 | 6 个 | 13623 ms | 13625 ms | 2 ms | 最大 1 ms；一段 | 一句话 |
+| 3.7.0 cancel 的回复 | 179 个 | 18788 ms | 22860 ms | 4072 ms | p90 1 ms，最大 358 ms；一段 | 收到首个片段后中断 |
+| 3.7.0 cancel 的思考 | 206 个 agent_thought_chunk | 3255 ms | 18774 ms | 15519 ms | p90 252 ms，最大 3194 ms；四段 | 插件不展示思考 |
+| 3.7.0 image、reply 的回复 | 各 1 个 | 约 1920 ms | — | 0 | — | 短回复 |
+
+3.7.0 的数字取自当时的原始帧，按同一方法重新统计。
+
+### 本次复核对探针的改动
+
+- `-max-prompts`：本次授权的 prompt 上限（1 到 3，默认 3），超出的场景被跳过；这次为 1。
+- 审批待处理时，持有会话的进程调用一次 `_session/steer`（未公布也调用，记录中 advertised 为 false）。
+- 用需要写入租约的 `_session/steer/clear` 判断占用归属，不发 prompt 就能看到 SessionHeldElsewhereError：第二个进程在 Turn 进行中与空闲时各调用一次，持有方 session/close 之后再调用一次；空闲时第二个进程另切换一次会话 A 的 autopilot。
+- 会话 B 优先选公布了推理强度的模型；B 有 effortLevel 时，以同一模型与另一个推理强度新建会话 E 测试 `_meta.kiro.effortLevel`，随后删除 E。
+- Turn 的记录增加各类更新最后一次到达的时间与片段统计（数量、首末时间、相邻间隔的分位数与连续输出段）。
+- 脱敏：引导消息原文写作 `<占位：引导消息>`（包括 steering_* 的 `_meta.kiro.content`）；空文本原样保留为空串。
+
+重新运行：
+
+```
+go run ./conformance/acpprobe -prompts approval -max-prompts 1   # 1 个 prompt：审批、steer 与占用探测
+go run ./conformance/acpprobe -no-prompt                         # 不消耗额度的演练，同样包含占用探测与会话 E
+```
+
+### 3.8.0 夹具
+
+形状与现有夹具不同的部分写在 `conformance/fakeacp/testdata/kiro-3.8.0/`，kiroVersion 为 3.8.0，来自正式探测；上文列出的 3.7.0 夹具保持不变。这些文件由 sanitize 子命令的脱敏输出挑选而成（只选取交互记录，不改取值），写入前后都通过了 sanitize 的隐私检查。
+
+| 夹具 | 内容 |
+| --- | --- |
+| session_steer | 审批待处理时的 `_session/steer` 与 steering_queued |
+| session_prompt_end_turn | 带审批与引导消息的完整 Turn：steering_queued、steering_injected、steering_cleared 与 32 个回复片段 |
+| session_lease_probe | 第二个进程调用 `_session/steer/clear`：Turn 进行中与空闲时被拒，持有方 session/close 之后成功；空闲时非持有方的 session/set_config_option |
+| session_new | 会话 A：进程内第一次 session/new，响应没有 model，模型目录随后经 config_option_update 到达；会话 E：`_meta.kiro` 带 effortLevel |
+| session_load_replay_limit | 全新进程以 replayLimit 加载：回放中的引导消息与边界标记，以及 replayWindow |
+| kiro_session_history_with_turns | 带游标的历史：页中的引导消息 |

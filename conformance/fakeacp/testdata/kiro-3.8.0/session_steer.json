@@ -1,0 +1,44 @@
+{
+  "method": "_session/steer",
+  "scenario": "审批待处理时持有会话的进程调用一次 _session/steer（未公布时也调用，只为记录形状）",
+  "status": "已实测",
+  "kiroVersion": "3.8.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_steer_approval_pending",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": false,
+      "outcome": "ok",
+      "elapsedMs": 6,
+      "request": {
+        "message": "<占位：引导消息>",
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "messageId": "steer-fd5238cf-9d0d-47ec-9879-bb134397cea8",
+        "queued": true
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "content": "<占位：引导消息>",
+                  "kind": "steering_queued",
+                  "messageId": "steer-fd5238cf-9d0d-47ec-9879-bb134397cea8"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
