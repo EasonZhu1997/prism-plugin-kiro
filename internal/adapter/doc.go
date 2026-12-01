@@ -55,7 +55,7 @@
 //	refreshSessionList(ctx) ([]kiro.SessionSummary, error)             （sessions.go，18.1）：sessions.go、subscribe.go 轮询（19.2）
 //	cachedSession(id) (kiro.SessionSummary, bool)                       （sessions.go，18.1）：events.go（19.1）、detail.go（26.1）、draft.go（24.1）
 //	sessionRecord(ctx, id) (kiro.SessionSummary, bool, error)          （sessions.go，18.1）：send.go、body.go（20.2）、draft.go（24.1）、control.go（26.2）
-//	rememberSession(rec)                                                （sessions.go，18.1）：draft.go（24.1）、control.go rename（26.2）
+//	rememberSession(rec)                                                （sessions.go，18.1）：draft.go（24.1）、control.go rename（26.2）、events.go 的 Turn 期间标题（D14）
 //	forgetSession(id)                                                   （sessions.go，18.1）：control.go delete（26.2）
 //	nativeSessionOf(rec) pluginbridge.NativeSession                     （sessions.go，18.1）：sessions.go、draft.go（24.1）
 //	selectConversation(ctx, req)                                        （sessions.go，18.1）：control.go 的分发

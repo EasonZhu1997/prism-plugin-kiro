@@ -356,3 +356,74 @@ func TestDetailHubCachePollRefreshesTitle(t *testing.T) {
 		t.Errorf("Hub 合并之后缓存的标题应为 %q，实际为 %#v", title, got["title"])
 	}
 }
+
+// 覆盖：设计决定 D14 与需求 13.10、16.9（Turn 期间 Kiro 给出的会话标题写入会话记录缓存）。插件缓存的会话记录可能带着旧的
+// 非空标题（例如新建会话时按首条消息记下的暂定标题，或其他客户端改名之后、下一轮轮询之前的标题）；Hub 按 firstNonEmpty
+// 合并标题，非空的旧标题会覆盖缓存中的新标题。Turn 期间 Kiro 以 focus_update 给出新标题之后，approval.required、终态事件与
+// Turn 结束之后才以 cancelled 收敛的审批的 approval.resolve 的 detail_snapshot 都取新标题：按推送顺序写入模拟的 Hub 缓存，
+// 或让终态事件最后写入，缓存的标题都是新标题；会话记录缓存只改了标题。虚拟时间不前进，基线之后轮询不再读取 session/list。
+func TestDetailTurnTitleRemembered(t *testing.T) {
+	const stale = "插件缓存的旧标题"
+	sc := approvalTestScenario(false)
+	sc.Sessions[0].Title = "" // 没有标题：Fake 在首条消息之后生成，Turn 期间以 focus_update 给出
+	h := harnessNew(t, sc, harnessManualClock())
+	sub := h.subscribe(h.native(approvalTestSession))
+	subscribeTestAwaitIdle(t, h, approvalTestSession)
+	rec, ok := h.a.cachedSession(approvalTestSession)
+	if !ok {
+		t.Fatal("前提：基线的 session/list 应已写入会话记录缓存")
+	}
+	rec.Title = stale
+	h.a.rememberSession(rec)
+	base := detailTestRead(t, h, h.native(approvalTestSession))
+	if base["title"] != stale {
+		t.Fatalf("前提：Turn 之前详情的标题应为缓存的 %q，实际为 %#v", stale, base["title"])
+	}
+
+	turn := h.prompt(approvalTestSession, approvalTestDangling+" 发一个不等回复的审批")
+	ap := approvalTestWaitPending(h, approvalTestSession)
+	h.world.OpenGate(approvalTestGate)
+	if got := h.waitTurn(turn); got.Status != kiro.TurnCompleted {
+		t.Fatalf("前提：Turn 应以 end_turn 完成，实际为 %s", got.Status)
+	}
+	info, _ := h.world.Session(approvalTestSession)
+	if info.Title == "" || info.Title == stale {
+		t.Fatalf("前提：Fake 应已为会话生成新标题，实际为 %q", info.Title)
+	}
+	isApproval := func(eventType string) func(pluginbridge.PluginEvent) bool {
+		return func(e pluginbridge.PluginEvent) bool {
+			return e.Type == eventType && e.Payload[payloadApprovalRequestID] == ap.RequestID
+		}
+	}
+	sub.waitFor("approval.resolve", isApproval(eventApprovalResolve))
+	events := subscribeTestFlush(t, h, sub, approvalTestSession)
+	required := slices.IndexFunc(events, isApproval(eventApprovalRequired))
+	terminal := slices.IndexFunc(events, subscribeTestIsTerminal)
+	resolve := slices.IndexFunc(events, isApproval(eventApprovalResolve))
+	if required < 0 || terminal < required || resolve < terminal {
+		t.Fatalf("前提：应依次推送 approval.required、终态事件与 approval.resolve，实际为 %s", subscribeCoalesceTestTypes(events))
+	}
+	for name, at := range map[string]int{"approval.required": required, "终态事件": terminal, "终态之后的 approval.resolve": resolve} {
+		if got := detailTestEventDetail(t, events[at])["title"]; got != info.Title {
+			t.Errorf("%s 的 detail_snapshot 应带 Turn 期间给出的标题 %q，实际为 %#v", name, info.Title, got)
+		}
+	}
+	if cached, _ := h.a.cachedSession(approvalTestSession); cached.Title != info.Title || cached.Cwd != rec.Cwd ||
+		cached.Source != rec.Source || cached.AgentMode != rec.AgentMode || cached.Status != rec.Status || !cached.UpdatedAt.Equal(rec.UpdatedAt) {
+		t.Errorf("会话记录缓存应只把标题改为 %q（cwd、source、agentMode、status 与 updatedAt 不变），实际标题为 %q", info.Title, cached.Title)
+	}
+
+	terminalLast := slices.Concat(events[:terminal], events[terminal+1:], events[terminal:terminal+1])
+	for name, order := range map[string][]pluginbridge.PluginEvent{"按推送顺序写入": events, "终态事件最后写入": terminalLast} {
+		store := detailTestHubStore{}
+		store.apply(t, detailTestPrismConversationID, base)
+		for _, e := range order {
+			if snap, ok := e.Payload[payloadDetailSnapshot].(map[string]any); ok {
+				store.apply(t, detailTestPrismConversationID, snap)
+			}
+		}
+		if cached, _ := store.get(t, detailTestPrismConversationID); cached["title"] != info.Title {
+			t.Errorf("%s：Hub 缓存的标题应为 Turn 期间给出的 %q，实际为 %#v", name, info.Title, cached["title"])
+		}
+	}
+}

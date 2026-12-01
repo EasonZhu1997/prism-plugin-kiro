@@ -35,7 +35,9 @@ package adapter
 //     status（running、completed、failed）。事件本身的 status 保持 running：Hub 把 status 为 failed 或 interrupted 的事件
 //     当作 Turn 的终态。
 //   - agent_thought_chunk 与 session_info_update（包括 turn_end 与 turn_completion）只是进度：除了上面的 run.started 不产生
-//     事件，思考内容从不进入 summary 与 payload.text（需求 13.3、14.2）。
+//     事件，思考内容从不进入 summary 与 payload.text（需求 13.3、14.2）。插件 Turn 期间 session_info_update 给出的会话标题
+//     记作该 Turn 的标题（终态事件的 session_hint 与 detail_snapshot 优先用它），同时写入会话记录缓存（eventsRememberTitle，
+//     设计决定 D14），之后各组构造的 detail_snapshot 也取新标题。
 //   - config_option_update 或 current_mode_update 改变了目录（LiveUpdate.CatalogChanged），以及 session/load 返回后目录与
 //     加载前不同（CatalogChange）→ 带 detail_snapshot 的 session.info（idle）；该会话有已受理的插件 Turn 时为带 run_id、
 //     有回复时另带 text 的 session.updated（running）（需求 13.4、13.11；D13）。
@@ -183,7 +185,7 @@ type eventsRun struct {
 	// started 为 true 表示已经推送了 run.started：同一会话的更新按到达顺序处理，它也表示该 Turn 已被受理。
 	started bool
 	// title 是 Turn 进行中 session_info_update（focus_update）给出的最新会话标题，终态事件的 session_hint 优先用它：
-	// 新会话的标题在首条消息之后才生成，缓存的会话记录里还没有。
+	// 新会话的标题在首条消息之后才生成。有缓存的会话记录时 eventsRememberTitle 同时更新记录的标题；没有记录时只有这里有。
 	title   string
 	created time.Time
 }
@@ -375,7 +377,9 @@ func (a *Adapter) eventsForUpdate(u kiro.LiveUpdate) []pluginbridge.PluginEvent 
 		return out
 	}
 	if upd.SessionUpdate == kiro.UpdateSessionInfo {
-		a.eventsNoteTitle(u.RunID, eventsInfoTitle(upd))
+		title := eventsInfoTitle(upd)
+		a.eventsNoteTitle(u.RunID, title)
+		a.eventsRememberTitle(u.SessionID, title)
 	}
 	if !upd.AcknowledgesPrompt() {
 		return out
@@ -697,6 +701,23 @@ func (a *Adapter) eventsNoteTitle(runID, title string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	a.eventsRunLocked(runID, now).title = title
+}
+
+// eventsRememberTitle 把插件 Turn 期间 Kiro 给出的会话标题写入会话记录缓存（sessions.go 的 rememberSession：取 cachedSession
+// 的完整记录，只改 Title；之后读取的 session/list 以 Kiro 的结果为准）。Detail_Snapshot 的 title 取缓存的记录（detail.go）：
+// 不更新时，Turn 期间与之后构造的详情仍带缓存中的旧标题（例如新建会话时按首条消息记下的暂定标题），Turn 结束之后才以
+// cancelled 收敛的审批的 approval.resolve 会把 Hub 缓存详情的标题从终态事件给出的新标题改回旧值（设计决定 D14）。title 为空、
+// 与缓存相同或没有缓存的记录（无法给出完整记录）时不做任何事。只短暂持有会话列表组的锁，可以在钩子中调用。
+func (a *Adapter) eventsRememberTitle(sessionID, title string) {
+	if title == "" {
+		return
+	}
+	rec, ok := a.cachedSession(sessionID)
+	if !ok || rec.Title == title {
+		return
+	}
+	rec.Title = title
+	a.rememberSession(rec)
 }
 
 // eventsRunTitle 返回 Turn 期间看到的最新会话标题；没有时为空串。

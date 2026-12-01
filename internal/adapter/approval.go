@@ -16,7 +16,8 @@ package adapter
 //     （selected 或 cancelled）、reason（kiro.ApprovalSettleReason）、选中时的 action_id 与 action_label、message（同
 //     summary）、updated_at、run_id 与已移除该审批的 detail_snapshot。Turn 结束时仍待处理的审批在终态事件之后才收敛；终态
 //     事件的 detail_snapshot 已不计这些审批（detail.go 的 detailSnapshotAfterTurn，D14），与这条事件的 detail_snapshot 一致，
-//     Hub 以哪一条最后写入缓存都不会留下已收敛的审批。
+//     Hub 以哪一条最后写入缓存都不会留下已收敛的审批。两者的标题也相同：Turn 期间 Kiro 给出的新标题已写入会话记录缓存
+//     （events.go 的 eventsRememberTitle），这条事件不会把 Hub 缓存详情的标题改回旧值。
 //
 // approval.resolve 的 status：所属 Turn 仍是该会话的 Active_Turn 时为 running，否则为 completed。Hub 0.1.24 转发自己发起的
 // 运行时（Router.handleNativeEvent），把 status 为 completed 的非终态事件转成“已完成”的任务事件，Turn 仍在进行时因此用

@@ -358,10 +358,11 @@ func (a *Adapter) sessionRecord(ctx context.Context, sessionID string) (rec kiro
 }
 
 // rememberSession 把会话记录写入缓存（同一 sessionId 整条覆盖之前的记录，不合并字段）：插件经 session/new 新建的会话
-// 在出现在 session/list 之前也能查到 cwd（一直保留到某次列表包含它，或 forgetSession）；重命名成功后更新标题（之后
-// 读取的列表以 Kiro 的结果为准）。rec 必须是完整的记录，至少含 Cwd（之后加载会话要用）：重命名时先取 cachedSession 或
-// sessionRecord 的记录，只改 Title；新建会话时 Source 填 local。SessionID 为空时忽略。不发 ACP 请求。
-// 调用方：draft.go 的新建会话（24.1）、control.go 的 rename（26.2）。
+// 在出现在 session/list 之前也能查到 cwd（一直保留到某次列表包含它，或 forgetSession）；重命名成功后、插件 Turn 期间
+// Kiro 给出新标题时更新标题（之后读取的列表以 Kiro 的结果为准）。rec 必须是完整的记录，至少含 Cwd（之后加载会话要用）：
+// 更新标题时先取 cachedSession 或 sessionRecord 的记录，只改 Title；新建会话时 Source 填 local。SessionID 为空时忽略。
+// 不发 ACP 请求，只短暂持有本组的锁，可以在钩子中调用。
+// 调用方：draft.go 的新建会话（24.1）、control.go 的 rename（26.2）、events.go 的 Turn 期间标题（D14）。
 func (a *Adapter) rememberSession(rec kiro.SessionSummary) { a.sessions.remember(rec) }
 
 // forgetSession 从缓存中移除会话记录（删除成功后）：之后 cachedSession 查不到它；在这之前开始的 session/list 读取即使
