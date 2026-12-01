@@ -15,14 +15,18 @@ package adapter
 //   - plan_mode 为 {enabled, available, actions}，actions 至多一个 plan.set，其 target 只有布尔值 enabled
 //     （canonicalPlanModeActions）。Hub 的 validateGoalPlanControl 要求 controlSession 请求的 target 与这里声明的一致，
 //     因此 plan.set 的 target.enabled 总取 enabled 的相反值。
-//   - approval 为 {active, approval_request_id, title, description, created_at, actions}，没有待处理审批时为 null：Hub 把
-//     事件中的详情与缓存合并，省略 approval 会留下已处理的审批卡片，显式的 null 才会清除它。
+//   - approval 为 {active, approval_request_id, title, description, created_at, actions}，没有待处理审批时为 null。
 //   - run 的 status 为 idle、running 或 waiting_approval，primary_action 为 send、interrupt 或 approval。
 //   - 顶层的 status 与 run.active 是设计文档列出的字段，Hub 规整时不保留，不影响显示。
+//   - conversation_id 不由插件填写（D14）：Hub 填入 Prism 会话 ID，并以它为详情缓存的键（见 detailSnapshot）。
+//
+// Hub 把收到的每份详情与它缓存的详情合并：插件给出的键（包括 null 与空列表）覆盖缓存，省略的键沿用缓存中的旧值。因此
+// approval 总是给出，run 总带 started_at、approval_request_id 与 updated_at，得到过会话的目录时缺少的控件类别显式清空
+// （见 detailSnapshot）。
 //
 // Manifest 把 model、reasoning 与 permission 都声明为 stable，Hub 原样透传插件给出的当前值、选项与切换动作
-// （applyRuntimeControlProfile）。Kiro 没有公布某类配置项时由这里省略该类的当前值、选项与切换动作（D3、D7）；Kiro CLI
-// 3.7.0 没有 effortLevel，推理强度控件因此不出现。
+// （applyRuntimeControlProfile）。Kiro 没有公布某类配置项时由这里不给出该类的当前值、选项与切换动作（D3、D7；草稿控件中
+// 省略，Detail_Snapshot 中显式清空，见上）；Kiro CLI 3.7.0 没有 effortLevel，推理强度控件因此不出现。
 
 import (
 	"context"
@@ -82,6 +86,13 @@ const (
 	detailStyleDanger  = "danger"
 )
 
+// detailCatalogValueKeys 与 detailCatalogOptionKeys 是取自 Option_Catalog 的键（catalogControls 的 fields）。得到过会话的目录
+// 时，目录中没有的类别在 Detail_Snapshot 中显式清空：前者为 null，后者为空列表（见 detailSnapshot）。
+var (
+	detailCatalogValueKeys  = []string{"current_model", "current_reasoning", "current_permission", "plan_mode"}
+	detailCatalogOptionKeys = []string{"model_options", "reasoning_options", "permission_options"}
+)
+
 // detailState 是详情组的状态。Detail_Snapshot 每次都由 SessionManager 与会话记录的当前状态重新构造，不需要额外字段。
 type detailState struct{}
 
@@ -107,7 +118,6 @@ func (a *Adapter) ReadDetail(ctx context.Context, session pluginbridge.NativeSes
 // detailSnapshot 构造会话的 Detail_Snapshot（设计 Detail_Snapshot 一节；需求 16.3、18.1–18.5、18.13–18.16），总含下列键：
 //
 //	plugin_id        kiro
-//	conversation_id  sessionId（Hub 会换成 Prism 的会话 ID）
 //	title、cwd        取自 a.cachedSession（最近一次 session/list 或 rememberSession）；没有记录时为空串
 //	status           有待处理审批时为 waiting_approval，有插件发起的 Active_Turn 时为 running，否则为 idle
 //	primary_action   与 status 对应：approval、interrupt 或 send
@@ -115,21 +125,61 @@ func (a *Adapter) ReadDetail(ctx context.Context, session pluginbridge.NativeSes
 //	                 （session/delete 或 _kiro/session/delete）；有 Active_Turn 时 delete 的 available 为 false（会返回
 //	                 session_busy，需求 19.4）
 //	approval         最早到达的待处理审批（approvalView），没有时为 nil
-//	run              {status, active, interruptible, approval_blocked, approval_request_id（等待审批时）, can_queue,
-//	                 started_at（运行中）, primary_action}
-//	updated_at       构造时刻（毫秒）
+//	run              {status, active, interruptible, approval_blocked, approval_request_id（没有待处理审批时为空串）,
+//	                 can_queue, started_at（不在运行时为 0）, updated_at, primary_action}
+//	updated_at       构造时刻（毫秒），run.updated_at 相同
 //
 // 以及会话 Option_Catalog（a.sm.Catalog，会话关闭后仍保留）经 catalogControls 生成的 current_model、model_options、
 // current_reasoning、reasoning_options、current_permission、permission_options 与 plan_mode：只填写 Kiro CLI 为该会话
-// 报告过的当前值，目录中没有的类别连同其切换动作一并省略；从未得到该会话的目录时这些键都不出现。
+// 报告过的当前值。得到过该会话的目录时，目录中没有的类别显式清空（current_* 与 plan_mode 为 nil，*_options 为空列表，
+// 切换动作不列出）；从未得到该会话的目录时这些键都不出现。
+//
+// 不含 conversation_id（D14）。Hub 0.1.24 按 conversation_id 缓存详情：internal/bridge/detail_snapshot.go 的
+// canonicalDetailSnapshot 取 firstNonEmpty(插件详情的 conversation_id, base 中的 Prism 会话 ID)，
+// DetailSnapshotStore.PutForRuntime 以结果为缓存键；router.go 的 validateGoalPlanControl（plan.set）、validateApprovalAction
+// 与 validateForwardSend 按 Prism 会话 ID 调 GetForRuntime 读取缓存。插件填 Kiro sessionId 时缓存键变成 sessionId，Hub 取不到
+// 详情，plan.set 被以“control_target_stale: current plan_mode detail unavailable”拒绝（Panel 端到端检查中计划模式开关失败的
+// 原因）。省略后 Hub 填入 Prism 会话 ID（Codex 插件同样不填）；Hub 不读取 native_conversation_id，因此也不填。
+//
+// 缓存命中后 Hub 不再调用 readDetail（query_remote.go 的 getConversationDetail），详情只由事件中的 detail_snapshot 与
+// controlSession 的 Details 刷新，每次都与缓存合并：顶层与 run 中的键，插件给出时（包括 nil 与空列表）用插件的值，省略时
+// 沿用缓存中的旧值（canonicalDetailSnapshot 的 fallbackCanonical* 与 mergedDetailMap）。上面总给出的 approval 与 run 的各键、
+// 目录类别的显式清空，都是为了不让旧值留在 Hub 的缓存中。
 //
 // 只读内存，不发 ACP 请求，可以在钩子中调用。
 // 调用方：ReadDetail（本文件）、events.go 的运行状态与选择变化事件（19.1）、approval.go 的审批事件（22.1）、control.go 的
-// 切换结果（26.2）。
+// 切换结果（26.2）、send.go 的详情刷新（20.2）、subscribe.go 的轮询事件（19.2）。终态事件用 detailSnapshotAfterTurn。
 func (a *Adapter) detailSnapshot(sessionID string) map[string]any {
+	return a.detailBuild(sessionID, "")
+}
+
+// detailSnapshotAfterTurn 返回 Turn rec 结束之后的 Detail_Snapshot（形状同 detailSnapshot），用于终态事件：不计该 Turn 仍待
+// 处理的审批（TurnEnded 之后随即以 cancelled 收敛，需求 16.9），liveTitle（Turn 期间 Kiro 给出的会话标题）非空时作为
+// title，与同一事件的 session_hint 一致。
+//
+// 终态事件的详情不能带这些审批（D14）：Hub 0.1.24 的转发路径（router.go 的 waitForNativeRun 与 handleWaitResult）与反向同步
+// （reverse_sync.go 的 publishWatcherProjection）并发写详情缓存，终态事件可能晚于随后的 approval.resolve 写入，缓存就停在
+// 等待审批：validateForwardSend 据此拒绝之后的每条消息，审批卡片也已无法处理。
+// 只读内存，不发 ACP 请求，可以在钩子中调用。
+// 调用方：events.go 的 eventsBuildTerminal（19.1）。
+func (a *Adapter) detailSnapshotAfterTurn(rec kiro.TurnRecord, liveTitle string) map[string]any {
+	snap := a.detailBuild(rec.SessionID, rec.RunID)
+	if liveTitle != "" {
+		snap["title"] = liveTitle
+	}
+	return snap
+}
+
+// detailBuild 构造 detailSnapshot 与 detailSnapshotAfterTurn 的结果；endedRunID 非空时不计该 Turn 的待处理审批。
+func (a *Adapter) detailBuild(sessionID, endedRunID string) map[string]any {
 	rec, _ := a.cachedSession(sessionID)
 	turn, running := a.sm.ActiveTurn(sessionID)
-	pending := a.sm.PendingApprovals(sessionID)
+	var pending []kiro.Approval
+	for _, ap := range a.sm.PendingApprovals(sessionID) {
+		if endedRunID == "" || ap.RunID != endedRunID {
+			pending = append(pending, ap)
+		}
+	}
 	init, initialized := a.client.Initialized()
 	advertised := func(method string) bool { return initialized && init.Advertises(method) }
 
@@ -141,19 +191,20 @@ func (a *Adapter) detailSnapshot(sessionID string) map[string]any {
 		status, primary = statusRunning, detailPrimaryInterrupt
 	}
 
+	now := a.now().UnixMilli()
 	snap := map[string]any{
-		"plugin_id":       PluginID,
-		"conversation_id": sessionID,
-		"title":           rec.Title,
-		"cwd":             rec.Cwd,
-		"status":          status,
-		"primary_action":  primary,
-		"approval":        nil,
-		"updated_at":      a.now().UnixMilli(),
+		"plugin_id":      PluginID,
+		"title":          rec.Title,
+		"cwd":            rec.Cwd,
+		"status":         status,
+		"primary_action": primary,
+		"approval":       nil,
+		"updated_at":     now,
 	}
 	actions := []map[string]any{}
 	if cat, ok := a.sm.Catalog(sessionID); ok {
 		fields, switches := catalogControls(cat, catalogSelection(cat))
+		detailClearMissing(fields)
 		maps.Copy(snap, fields)
 		actions = append(actions, switches...)
 	}
@@ -166,12 +217,15 @@ func (a *Adapter) detailSnapshot(sessionID string) map[string]any {
 	snap["actions"] = actions
 
 	run := map[string]any{
-		"status":           status,
-		"active":           running,
-		"interruptible":    running,
-		"approval_blocked": len(pending) > 0,
-		"can_queue":        running && advertised(kiro.MethodSessionSteer),
-		"primary_action":   primary,
+		"status":              status,
+		"active":              running,
+		"interruptible":       running,
+		"approval_blocked":    len(pending) > 0,
+		"approval_request_id": "",
+		"can_queue":           running && advertised(kiro.MethodSessionSteer),
+		"started_at":          int64(0),
+		"updated_at":          now,
+		"primary_action":      primary,
 	}
 	if running {
 		run["started_at"] = turn.StartedAt().UnixMilli()
@@ -340,6 +394,23 @@ func planModeTarget(cat kiro.OptionCatalog, enabled bool) (modeID string, ok boo
 }
 
 // ---- 本文件的辅助 ----
+
+// detailClearMissing 为 catalogControls 的 fields 补上目录中没有的类别的显式清空值（D14，见 detailSnapshot）：
+// detailCatalogValueKeys 为 nil，detailCatalogOptionKeys 为空列表。Hub 0.1.24 合并缓存时，插件给出 null 或空列表才会清除旧值，
+// 省略的键沿用缓存（例如换到不公布 effortLevel 的模型后，省略推理强度会让 Hub 继续显示旧的当前值与选项）。只用于
+// Detail_Snapshot；草稿控件不与缓存合并（Hub 的 HandleConversationDraftControl 整体替换它们），仍然省略。
+func detailClearMissing(fields map[string]any) {
+	for _, key := range detailCatalogValueKeys {
+		if _, ok := fields[key]; !ok {
+			fields[key] = nil
+		}
+	}
+	for _, key := range detailCatalogOptionKeys {
+		if _, ok := fields[key]; !ok {
+			fields[key] = []map[string]any{}
+		}
+	}
+}
 
 // detailAction 返回动作 {id, label, available}。
 func detailAction(id, label string, available bool) map[string]any {

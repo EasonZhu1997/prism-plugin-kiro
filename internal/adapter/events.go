@@ -527,7 +527,8 @@ func (a *Adapter) eventsBuildTerminal(rec kiro.TurnRecord, liveTitle string) plu
 	if hint := a.eventsTerminalHint(rec, liveTitle); hint != nil {
 		extra[payloadSessionHint] = hint
 	}
-	extra[payloadDetailSnapshot] = a.detailSnapshot(rec.SessionID)
+	// 详情按 Turn 结束之后的状态给出：不计随即收敛的审批，标题同 session_hint（detail.go 的 detailSnapshotAfterTurn，D14）。
+	extra[payloadDetailSnapshot] = a.detailSnapshotAfterTurn(rec, liveTitle)
 	if atts := a.eventsRunAttachments(rec.RunID); len(atts) > 0 {
 		extra[attachmentMetadataKey] = atts
 	}

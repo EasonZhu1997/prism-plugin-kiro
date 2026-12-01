@@ -540,10 +540,11 @@ func (a *Adapter) subscribeCompare(ids []string, listed map[string]kiro.SessionS
 	return out
 }
 
-// subscribeEmit 构造并推送一处变化的事件：session.info（idle，设计决定 D13，见文件开头）带最新记录的 session_hint；
-// session.deleted（completed）带上一次看到的完整记录、change 为 deleted 的 session_hint，native_session 的 cwd 同样取自该
-// 记录（会话已不在缓存中）。两者的 session_hint 都经 sessionHintNow 带上与 listSessions 相同的 metadata。构造期间会话已
-// 退订、或其他组推送了该会话的目录提示（比这次的列表新）时放弃。
+// subscribeEmit 构造并推送一处变化的事件：session.info（idle，设计决定 D13，见文件开头）带最新记录的 session_hint 与
+// detail_snapshot（D14：Hub 0.1.24 的详情缓存命中后只由事件刷新，其他客户端改的标题随之更新）；session.deleted（completed）
+// 带上一次看到的完整记录、change 为 deleted 的 session_hint，native_session 的 cwd 同样取自该记录（会话已不在缓存中）。两者的
+// session_hint 都经 sessionHintNow 带上与 listSessions 相同的 metadata。构造期间会话已退订、或其他组推送了该会话的目录提示
+// （比这次的列表新）时放弃。
 func (a *Adapter) subscribeEmit(c subscribeChange) {
 	var ev pluginbridge.PluginEvent
 	if c.deleted {
@@ -561,7 +562,8 @@ func (a *Adapter) subscribeEmit(c subscribeChange) {
 			summary = subscribeSummaryTitleChanged
 		}
 		ev = a.sessionEvent(c.sessionID, eventSessionInfo, statusIdle, summary, map[string]any{
-			payloadSessionHint: a.sessionHintNow(c.rec, ""),
+			payloadSessionHint:    a.sessionHintNow(c.rec, ""),
+			payloadDetailSnapshot: a.detailSnapshot(c.sessionID),
 		})
 	}
 	st := a.subs

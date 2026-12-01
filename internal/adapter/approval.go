@@ -14,8 +14,9 @@ package adapter
 //   - approval.resolve：审批离开待处理列表时推送一次（SessionHooks.ApprovalSettled，每个审批恰好调用一次：用户回复、中断、
 //     Turn 结束、会话关闭、adapter.close 或进程退出），resolveApproval 自己不另推。payload 有 approval_request_id、outcome
 //     （selected 或 cancelled）、reason（kiro.ApprovalSettleReason）、选中时的 action_id 与 action_label、message（同
-//     summary）、updated_at、run_id 与已移除该审批的 detail_snapshot。Turn 结束时仍待处理的审批在终态事件之后才收敛，这条
-//     事件的 detail_snapshot 因此也纠正了终态事件快照中残留的待处理审批。
+//     summary）、updated_at、run_id 与已移除该审批的 detail_snapshot。Turn 结束时仍待处理的审批在终态事件之后才收敛；终态
+//     事件的 detail_snapshot 已不计这些审批（detail.go 的 detailSnapshotAfterTurn，D14），与这条事件的 detail_snapshot 一致，
+//     Hub 以哪一条最后写入缓存都不会留下已收敛的审批。
 //
 // approval.resolve 的 status：所属 Turn 仍是该会话的 Active_Turn 时为 running，否则为 completed。Hub 0.1.24 转发自己发起的
 // 运行时（Router.handleNativeEvent），把 status 为 completed 的非终态事件转成“已完成”的任务事件，Turn 仍在进行时因此用

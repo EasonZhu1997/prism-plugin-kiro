@@ -2,7 +2,7 @@ package adapter
 
 // 本文件测试 detail.go 中不依赖装置的部分（任务 26.1）：catalogControls、catalogSelection、planModeControl、
 // planModeTarget 与 approvalView，以及它们的输出经 Hub 0.1.24 规整后不丢字段。测试辅助以 detailTest 开头；按 Hub 规则
-// 规整的辅助也在本文件，detail_read_test.go 共用。
+// 规整与合并缓存（base）的辅助也在本文件，detail_read_test.go 与 detail_hub_cache_test.go 共用。
 
 import (
 	"bytes"
@@ -424,13 +424,12 @@ func TestDetailHubCanonicalShapes(t *testing.T) {
 	fields, actions := catalogControls(cat, catalogSelection(cat))
 	ap := detailTestApproval()
 	live := map[string]any{
-		"plugin_id":       PluginID,
-		"conversation_id": "sess_detail",
-		"title":           "详情测试",
-		"cwd":             "/workspace/detail",
-		"primary_action":  detailPrimaryApproval,
-		"actions":         actions,
-		"approval":        approvalView(ap),
+		"plugin_id":      PluginID,
+		"title":          "详情测试",
+		"cwd":            "/workspace/detail",
+		"primary_action": detailPrimaryApproval,
+		"actions":        actions,
+		"approval":       approvalView(ap),
 		"run": map[string]any{
 			"status": statusWaitingApproval, "interruptible": true, "approval_blocked": true,
 			"approval_request_id": ap.RequestID, "primary_action": detailPrimaryApproval,
@@ -448,9 +447,19 @@ func TestDetailHubCanonicalShapes(t *testing.T) {
 // detailTestHubDropped 是 Hub 有意不保留、但设计文档列出的字段（顶层 status 与 run.active），不参与比较。
 var detailTestHubDropped = map[string]bool{"detail.status": true, "detail.run.active": true}
 
+// detailTestPrismConversationID 是测试中 Hub 的 Prism 会话 ID：Hub 组装详情时放在 base 中（设计决定 D14）。
+const detailTestPrismConversationID = "conv_prism_test"
+
+// detailTestHubBase 返回 Hub 没有缓存详情时的 base 中与本插件有关的键：Prism 会话 ID 与 plugin_id（query_remote.go 的
+// detailSnapshotEnvelope 与 live_detail_emit.go 的 buildLiveConversationDetailSnapshot 都先把它们写入 base）。
+func detailTestHubBase() map[string]any {
+	return map[string]any{"conversation_id": detailTestPrismConversationID, "plugin_id": PluginID}
+}
+
 // detailTestCheckHub 把 snap 经 PluginBridge 线编码（bridgeserver.MarshalWire）后解码：先确认线编码没有改写任何键（与
-// json.Marshal 的结果逐字节相同），再按 Hub 的 canonicalDetailSnapshot 规整，断言插件给出的每个字段都被原样保留（Hub 只会
-// 补默认值）。返回解码后的详情，即 Hub 从插件 stdout 读到的内容。
+// json.Marshal 的结果逐字节相同），再按 Hub 的 canonicalDetailSnapshot 与 detailTestHubBase 合并（Hub 没有缓存详情时），断言
+// 合并结果的 conversation_id 为 Prism 会话 ID（设计决定 D14），插件给出的每个字段都被原样保留（Hub 只会补默认值）。返回解码
+// 后的详情，即 Hub 从插件 stdout 读到的内容。
 func detailTestCheckHub(t *testing.T, snap map[string]any) map[string]any {
 	t.Helper()
 	wire, err := bridgeserver.MarshalWire(snap)
@@ -468,7 +477,10 @@ func detailTestCheckHub(t *testing.T, snap map[string]any) map[string]any {
 	if err := json.Unmarshal(wire, &decoded); err != nil {
 		t.Fatalf("解码线编码的 Detail_Snapshot 失败：%v", err)
 	}
-	canonical := detailTestJSONRoundTrip(t, detailTestHubCanonical(decoded))
+	canonical, _ := detailTestJSONRoundTrip(t, detailTestHubCanonical(detailTestHubBase(), decoded)).(map[string]any)
+	if canonical["conversation_id"] != detailTestPrismConversationID {
+		t.Errorf("Hub 合并后的 conversation_id 应为 Prism 会话 ID %s（设计决定 D14），实际为 %#v", detailTestPrismConversationID, canonical["conversation_id"])
+	}
 	detailTestSubset(t, "detail", decoded, canonical)
 	return decoded
 }
@@ -524,11 +536,25 @@ func detailTestSubset(t *testing.T, path string, got, canonical any) {
 	}
 }
 
-// detailTestHubCanonical 按 Hub 的 canonicalDetailSnapshot 规整本插件会给出的字段（base 为空，即 Hub 没有缓存详情时）。
-func detailTestHubCanonical(live map[string]any) map[string]any {
-	run := detailTestHubRun(detailTestMap(live["run"]))
+// detailTestHubCanonical 按 Hub 0.1.24 的 canonicalDetailSnapshot 合并 base（Hub 缓存的详情，加上它写入的 Prism 会话 ID 与
+// plugin_id，见 detailTestHubBase）与插件给出的 live（线编码解码后的详情），只规整本插件会给出的字段：
+//   - conversation_id、plugin_id、title 与 cwd 取 firstNonEmpty(live, base)（设计决定 D14：插件不填 conversation_id，取 base
+//     中的 Prism 会话 ID）；title 再按 canonicalConversationTitle 去掉等于会话 ID、以 remote: 或 conv_ 开头的标题。
+//   - run 按 mergedDetailMap 合并（live 的键覆盖 base 的键，live 省略的键沿用 base）后规整；approval、actions、plan_mode、
+//     current_* 与 *_options 在 live 有该键（包括 null 与空列表）时取 live 的值，否则取 base 的值（fallbackCanonical*）。
+//   - primary_action 取 firstNonEmpty(live, 合并后的 run)；updated_at 取 live 中非零的值，否则取 base 的值。
+func detailTestHubCanonical(base, live map[string]any) map[string]any {
+	pick := func(key string) any {
+		if v, ok := live[key]; ok {
+			return v
+		}
+		return base[key]
+	}
+	merged := maps.Clone(detailTestMap(base["run"]))
+	maps.Copy(merged, detailTestMap(live["run"]))
+	run := detailTestHubRun(merged)
 	var approval any
-	if a := detailTestHubApproval(live["approval"]); a != nil {
+	if a := detailTestHubApproval(pick("approval")); a != nil {
 		approval = a
 		run["status"] = "waiting_approval"
 		run["approval_blocked"] = true
@@ -539,26 +565,30 @@ func detailTestHubCanonical(live map[string]any) map[string]any {
 		primary = "send"
 	}
 	run["primary_action"] = primary
-	conversationID := detailTestStr(live["conversation_id"])
-	title := detailTestStr(live["title"])
+	conversationID := detailTestFirst(detailTestStr(live["conversation_id"]), detailTestStr(base["conversation_id"]))
+	title := detailTestFirst(detailTestStr(live["title"]), detailTestStr(base["title"]))
 	if title == conversationID || strings.HasPrefix(strings.ToLower(title), "remote:") || strings.HasPrefix(strings.ToLower(title), "conv_") {
 		title = ""
 	}
+	updatedAt := live["updated_at"]
+	if detailTestInt(updatedAt) == 0 {
+		updatedAt = base["updated_at"]
+	}
 	out := map[string]any{
 		"conversation_id": conversationID,
-		"plugin_id":       detailTestStr(live["plugin_id"]),
+		"plugin_id":       detailTestFirst(detailTestStr(live["plugin_id"]), detailTestStr(base["plugin_id"])),
 		"title":           title,
-		"cwd":             detailTestStr(live["cwd"]),
-		"actions":         detailTestHubOptions(live["actions"]),
-		"plan_mode":       detailTestHubPlanMode(live["plan_mode"]),
+		"cwd":             detailTestFirst(detailTestStr(live["cwd"]), detailTestStr(base["cwd"])),
+		"actions":         detailTestHubOptions(pick("actions")),
+		"plan_mode":       detailTestHubPlanMode(pick("plan_mode")),
 		"approval":        approval,
 		"primary_action":  primary,
 		"run":             run,
-		"updated_at":      live["updated_at"],
+		"updated_at":      updatedAt,
 	}
 	for _, kind := range []string{"model", "reasoning", "permission"} {
-		out["current_"+kind] = detailTestHubValue(live["current_"+kind])
-		out[kind+"_options"] = detailTestHubOptions(live[kind+"_options"])
+		out["current_"+kind] = detailTestHubValue(pick("current_" + kind))
+		out[kind+"_options"] = detailTestHubOptions(pick(kind + "_options"))
 	}
 	return out
 }
@@ -715,4 +745,17 @@ func detailTestNumber(v any) any {
 		return float64(0)
 	}
 	return v
+}
+
+// detailTestInt 对应 Hub 的 int64Value（只处理本插件会给出的数值类型）：解码后的 float64 与未经编码的整数，其他值为 0。
+func detailTestInt(v any) int64 {
+	switch n := v.(type) {
+	case float64:
+		return int64(n)
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	}
+	return 0
 }

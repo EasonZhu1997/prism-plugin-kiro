@@ -7,7 +7,7 @@ import (
 )
 
 // 覆盖：需求 18.1、18.2、18.3、18.4、18.5、18.14、18.15（详情字段、模型与推理强度选项、计划模式、权限选项与标签、
-// 可执行的动作；readDetail 3 秒内返回且不加载会话）。
+// 可执行的动作；readDetail 3 秒内返回且不加载会话）与设计决定 D14（详情不含 conversation_id）。
 func (d *driver) stepDetail(c *checker) error {
 	m := d.recMark()
 	detail, elapsed, err := d.readDetail(d.sessA)
@@ -16,7 +16,9 @@ func (d *driver) stepDetail(c *checker) error {
 	}
 	c.check(elapsed <= 3*time.Second, "readDetail 应在 3 秒内返回，实际 %.1f 秒", elapsed.Seconds())
 	c.check(str(detail["plugin_id"]) == pluginID, "详情的 plugin_id 应为 kiro，实际为 %q", str(detail["plugin_id"]))
-	c.check(str(detail["conversation_id"]) == d.sidA, "详情的 conversation_id 应为会话 A，实际为 %q", str(detail["conversation_id"]))
+	_, hasConversationID := detail["conversation_id"]
+	c.check(!hasConversationID, "详情不应含 conversation_id（设计决定 D14：Hub 0.1.24 填入 Prism 会话 ID 并以它为详情缓存的键），实际为 %s",
+		jsonText(detail["conversation_id"]))
 	_, hasTitle := detail["title"].(string)
 	c.check(hasTitle, "详情应含 title（需求 18.1）")
 	c.check(samePath(str(detail["cwd"]), d.draftCwd), "详情的 cwd 应为会话 A 的工作目录（需求 18.1）")

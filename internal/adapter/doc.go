@@ -72,6 +72,7 @@
 //	readSessionBody(ctx, id, enough) (sessionBody, error)               （body.go，20.2）：send.go VerifyVisibility、history.go（25.1）
 //	closeHistoryStreams()                                               （history.go，25.1）：probe.go Close（17.2）
 //	detailSnapshot(id) map[string]any                                   （detail.go，26.1）：detail.go、events.go（19.1）、approval.go（22.1）、control.go（26.2）
+//	detailSnapshotAfterTurn(rec, liveTitle) map[string]any              （detail.go，D14）：events.go 的终态事件（19.1）
 //	approvalView(ap kiro.Approval) map[string]any                       （detail.go，26.1）：detail.go、approval.go（22.1）
 //	catalogControls(cat, sel controlSelection) (fields, actions)        （detail.go，26.1）：detail.go、draft.go（24.1）
 //	planModeControl(cat, currentMode) (map[string]any, bool)            （detail.go，26.1）：detail.go

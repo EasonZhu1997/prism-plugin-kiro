@@ -419,7 +419,8 @@ func (a *adapter) detailLocked(s *sess) map[string]any {
 			d["approval"] = ap.view()
 		}
 	}
-	d["plugin_id"], d["conversation_id"], d["title"], d["cwd"], d["status"], d["primary_action"] = pluginID, s.id, s.title, s.cwd, status, "send"
+	// 与真实插件一样不含 conversation_id（设计决定 D14）。
+	d["plugin_id"], d["title"], d["cwd"], d["status"], d["primary_action"] = pluginID, s.title, s.cwd, status, "send"
 	d["run"] = map[string]any{"status": status, "active": s.run != nil, "interruptible": s.run != nil, "approval_blocked": status == "waiting_approval", "primary_action": "send"}
 	return d
 }
