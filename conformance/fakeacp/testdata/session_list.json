@@ -1,0 +1,819 @@
+{
+  "method": "session/list",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_list.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 8,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话；末尾 3 个条目按真实条目的字段结构合成，ID、标题、路径与时间均为占位值",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "quick-spec",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "description": "<占位>",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "policyPreset": [
+                  "<占位>"
+                ],
+                "sessionRelationships": {},
+                "settings": {
+                  "goal": {
+                    "enabled": false
+                  },
+                  "workflows": {
+                    "enabled": false
+                  }
+                },
+                "shellType": "<占位>",
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/example-1",
+            "sessionId": "sess_00000005-0000-4000-8000-000000000005",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "spec",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "policyPreset": [
+                  "<占位>"
+                ],
+                "sessionRelationships": {},
+                "settings": {
+                  "goal": {
+                    "enabled": false
+                  },
+                  "workflows": {
+                    "enabled": false
+                  }
+                },
+                "shellType": "<占位>",
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/example-2",
+            "sessionId": "sess_00000007-0000-4000-8000-000000000007",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "policyPreset": [
+                  "<占位>"
+                ],
+                "sessionRelationships": {},
+                "settings": {
+                  "goal": {
+                    "enabled": false
+                  },
+                  "workflows": {
+                    "enabled": false
+                  }
+                },
+                "shellType": "<占位>",
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/example-3",
+            "sessionId": "sess_00000006-0000-4000-8000-000000000006",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_list_before_prompts.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:17:39.823Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_list_approval_pending.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "waiting_on_user",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:17:54.100Z"
+          }
+        ]
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "activity": {
+                    "pausedWorkflows": 0,
+                    "runningWorkflows": 0,
+                    "turnActive": true
+                  },
+                  "focus": {
+                    "status": "waiting_on_user"
+                  },
+                  "kind": "focus_update",
+                  "status": "waiting_on_user"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "p2.session_list_approval_pending.page1",
+      "proc": "p2",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 7,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:17:53.404Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_list_after_p2_exit_approval_pending.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "waiting_on_user",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:17:54.100Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_list_after_turn_approval.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:05.635Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p3.session_list_streaming.page1",
+      "proc": "p3",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 9,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:12.595Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_list_after_turn_cancel.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:35.510Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_list_after_turn_image.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:40.623Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p1.session_list_after_rename.page1",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:43.635Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p3.session_list_while_p1_holds.page1",
+      "proc": "p3",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 3,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:50.702Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000004-0000-4000-8000-000000000004",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:50.704Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:47.673Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000003-0000-4000-8000-000000000003",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:47.676Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "quick-spec",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:45.648Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p3.session_list_after_p1_close.page1",
+      "proc": "p3",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:50.702Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000004-0000-4000-8000-000000000004",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:50.704Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:47.673Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000003-0000-4000-8000-000000000003",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:47.676Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "quick-spec",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:45.648Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p4.session_list_fresh.page1",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 7,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:50.702Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000004-0000-4000-8000-000000000004",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:50.704Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:47.673Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000003-0000-4000-8000-000000000003",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:47.676Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "quick-spec",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:45.648Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p4.session_list_after_rename_unloaded.page1",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 22,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "quick-spec",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:19:05.896Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:50.702Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000004-0000-4000-8000-000000000004",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:50.704Z"
+          },
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "vibe",
+                "createdAt": "2026-11-29T13:18:47.673Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000003-0000-4000-8000-000000000003",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:18:47.676Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p4.session_list_after_unloaded_delete.page1",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": [
+          {
+            "_meta": {
+              "kiro": {
+                "agentMode": "quick-spec",
+                "createdAt": "2026-11-29T13:17:36.776Z",
+                "executionTarget": {
+                  "kind": "local"
+                },
+                "sessionRelationships": {},
+                "source": "local",
+                "status": "idle",
+                "workflows": {
+                  "enabled": false
+                }
+              }
+            },
+            "cwd": "/workspace/project",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "title": "<占位：会话标题>",
+            "updatedAt": "2026-11-29T13:19:05.896Z"
+          }
+        ]
+      }
+    },
+    {
+      "step": "p4.session_list_after_delete.page1",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {},
+      "result": {
+        "_fixtureNote": "已移除 3 个真实会话，只保留探针创建的会话",
+        "sessions": []
+      }
+    }
+  ]
+}

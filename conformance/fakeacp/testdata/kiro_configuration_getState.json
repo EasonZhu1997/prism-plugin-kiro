@@ -1,0 +1,548 @@
+{
+  "method": "_kiro/configuration/getState",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.configuration_getState.connection",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 2,
+      "request": {
+        "observer": "connection"
+      },
+      "result": {
+        "layers": [
+          {
+            "id": "kiro-agent-defaults",
+            "name": "<占位>"
+          },
+          {
+            "id": "client-defaults",
+            "name": "<占位>"
+          },
+          {
+            "id": "kiro-service",
+            "name": "<占位>"
+          }
+        ],
+        "resources": [
+          {
+            "assertions": [
+              {
+                "compose": "append",
+                "layer": "organization"
+              }
+            ],
+            "compose": "append",
+            "items": [
+              {
+                "krn": "krn:kiro-agent-defaults::steering/architecture-selection",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "inclusion": "manual",
+                  "name": "architecture-selection",
+                  "uri": "builtin:architecture-selection"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::steering/quick-spec",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "inclusion": "manual",
+                  "name": "quick-spec",
+                  "uri": "builtin:quick-spec"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::steering/bug-fix",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "inclusion": "manual",
+                  "name": "bug-fix",
+                  "uri": "builtin:bug-fix"
+                }
+              }
+            ],
+            "pureAssertions": [
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "append"
+                },
+                "layer": "organization"
+              }
+            ],
+            "type": "steering"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "append",
+                "layer": "kiro-agent-defaults"
+              }
+            ],
+            "compose": "append",
+            "items": [
+              {
+                "krn": "krn:kiro-agent-defaults::agent/wf-auto-researcher",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "description": "<占位>",
+                  "id": "wf-auto-researcher",
+                  "name": "wf-auto-researcher"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::agent/wf-code-reviewer",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "description": "<占位>",
+                  "id": "wf-code-reviewer",
+                  "name": "wf-code-reviewer"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::agent/wf-coder",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "description": "<占位>",
+                  "id": "wf-coder",
+                  "name": "wf-coder"
+                }
+              }
+            ],
+            "pureAssertions": [],
+            "type": "agent"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "append",
+                "layer": "kiro-agent-defaults"
+              }
+            ],
+            "compose": "append",
+            "items": [
+              {
+                "krn": "krn:kiro-agent-defaults::workflow/autoresearch",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "name": "autoresearch"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::workflow/feature-pipeline",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "name": "feature-pipeline"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::workflow/goal",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "name": "goal"
+                }
+              }
+            ],
+            "pureAssertions": [],
+            "type": "workflow"
+          }
+        ],
+        "settings": [
+          {
+            "assertions": [
+              {
+                "compose": "locked",
+                "layer": "organization"
+              }
+            ],
+            "compose": "locked",
+            "contributions": [
+              {
+                "layer": "kiro-service",
+                "stated": {
+                  "used": false,
+                  "value": "on"
+                }
+              },
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "ceiling"
+                },
+                "layer": "organization",
+                "stated": {
+                  "used": true,
+                  "value": "off"
+                }
+              },
+              {
+                "layer": "user-synced",
+                "stated": {
+                  "used": false,
+                  "value": "off"
+                }
+              }
+            ],
+            "krn": "krn:::setting/cloudMemory",
+            "value": "off"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "ceiling",
+                "layer": "organization"
+              }
+            ],
+            "compose": "ceiling",
+            "contributions": [
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "ceiling"
+                },
+                "layer": "organization",
+                "stated": {
+                  "used": true,
+                  "value": "on"
+                }
+              }
+            ],
+            "krn": "krn:::setting/mcp",
+            "value": "on"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "ceiling",
+                "layer": "organization"
+              }
+            ],
+            "compose": "ceiling",
+            "contributions": [
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "ceiling"
+                },
+                "layer": "organization",
+                "stated": {
+                  "used": true,
+                  "value": "on"
+                }
+              }
+            ],
+            "krn": "krn:::setting/webTools",
+            "value": "on"
+          }
+        ],
+        "view": {
+          "observer": "connection"
+        }
+      }
+    },
+    {
+      "step": "p1.configuration_getState.session",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 1,
+      "request": {
+        "observer": "session",
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "layers": [
+          {
+            "id": "kiro-agent-defaults",
+            "name": "<占位>"
+          },
+          {
+            "id": "client-defaults",
+            "name": "<占位>"
+          },
+          {
+            "id": "kiro-service",
+            "name": "<占位>"
+          }
+        ],
+        "resources": [
+          {
+            "assertions": [
+              {
+                "compose": "append",
+                "layer": "organization"
+              }
+            ],
+            "compose": "append",
+            "items": [
+              {
+                "krn": "krn:kiro-agent-defaults::steering/architecture-selection",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "inclusion": "manual",
+                  "name": "architecture-selection",
+                  "uri": "builtin:architecture-selection"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::steering/quick-spec",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "inclusion": "manual",
+                  "name": "quick-spec",
+                  "uri": "builtin:quick-spec"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::steering/bug-fix",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "inclusion": "manual",
+                  "name": "bug-fix",
+                  "uri": "builtin:bug-fix"
+                }
+              }
+            ],
+            "pureAssertions": [
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "append"
+                },
+                "layer": "organization"
+              }
+            ],
+            "type": "steering"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "append",
+                "layer": "kiro-agent-defaults"
+              }
+            ],
+            "compose": "append",
+            "items": [
+              {
+                "krn": "krn:kiro-agent-defaults::agent/wf-auto-researcher",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "description": "<占位>",
+                  "id": "wf-auto-researcher",
+                  "name": "wf-auto-researcher"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::agent/wf-code-reviewer",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "description": "<占位>",
+                  "id": "wf-code-reviewer",
+                  "name": "wf-code-reviewer"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::agent/wf-coder",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "description": "<占位>",
+                  "id": "wf-coder",
+                  "name": "wf-coder"
+                }
+              }
+            ],
+            "pureAssertions": [],
+            "type": "agent"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "append",
+                "layer": "kiro-agent-defaults"
+              }
+            ],
+            "compose": "append",
+            "items": [
+              {
+                "krn": "krn:kiro-agent-defaults::workflow/autoresearch",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "name": "autoresearch"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::workflow/feature-pipeline",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "name": "feature-pipeline"
+                }
+              },
+              {
+                "krn": "krn:kiro-agent-defaults::workflow/goal",
+                "layer": "kiro-agent-defaults",
+                "standing": {
+                  "kind": "active"
+                },
+                "value": {
+                  "name": "goal"
+                }
+              }
+            ],
+            "pureAssertions": [],
+            "type": "workflow"
+          }
+        ],
+        "settings": [
+          {
+            "assertions": [
+              {
+                "compose": "locked",
+                "layer": "organization"
+              }
+            ],
+            "compose": "locked",
+            "contributions": [
+              {
+                "layer": "kiro-service",
+                "stated": {
+                  "used": false,
+                  "value": "on"
+                }
+              },
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "ceiling"
+                },
+                "layer": "organization",
+                "stated": {
+                  "used": true,
+                  "value": "off"
+                }
+              },
+              {
+                "layer": "user-synced",
+                "stated": {
+                  "used": false,
+                  "value": "off"
+                }
+              }
+            ],
+            "krn": "krn:::setting/cloudMemory",
+            "value": "off"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "ceiling",
+                "layer": "organization"
+              }
+            ],
+            "compose": "ceiling",
+            "contributions": [
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "ceiling"
+                },
+                "layer": "organization",
+                "stated": {
+                  "used": true,
+                  "value": "on"
+                }
+              }
+            ],
+            "krn": "krn:::setting/mcp",
+            "value": "on"
+          },
+          {
+            "assertions": [
+              {
+                "compose": "ceiling",
+                "layer": "organization"
+              }
+            ],
+            "compose": "ceiling",
+            "contributions": [
+              {
+                "asserts": {
+                  "accepted": true,
+                  "compose": "ceiling"
+                },
+                "layer": "organization",
+                "stated": {
+                  "used": true,
+                  "value": "on"
+                }
+              }
+            ],
+            "krn": "krn:::setting/webTools",
+            "value": "on"
+          }
+        ],
+        "view": {
+          "observer": "session",
+          "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+        }
+      }
+    }
+  ]
+}

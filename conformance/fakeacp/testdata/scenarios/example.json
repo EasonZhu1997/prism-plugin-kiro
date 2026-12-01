@@ -1,0 +1,146 @@
+{
+  "stderr": {
+    "elevatedWarning": true
+  },
+  "listPageSize": 2,
+  "catalog": {
+    "effortLevel": true
+  },
+  "sessions": [
+    {
+      "sessionId": "sess_00000005-0000-4000-8000-000000000005",
+      "cwd": "/workspace/example-1",
+      "title": "<占位：会话标题>",
+      "updatedAt": "2026-01-01T00:03:00.000Z",
+      "mode": "spec",
+      "turns": [
+        {
+          "user": {
+            "text": "<占位：用户消息>"
+          },
+          "steps": [
+            {
+              "type": "thought",
+              "text": "<占位：思考片段>"
+            },
+            {
+              "type": "tool",
+              "title": "List files",
+              "command": "ls",
+              "output": "<占位：工具输出>"
+            },
+            {
+              "type": "message",
+              "text": "<占位：助手回复>"
+            }
+          ]
+        },
+        {
+          "user": {
+            "text": "<占位：用户消息>",
+            "images": [
+              {
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "type": "message",
+              "text": "<占位：助手回复>"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sessionId": "sess_00000006-0000-4000-8000-000000000006",
+      "cwd": "/workspace/example-2",
+      "title": "<占位：会话标题>",
+      "updatedAt": "2026-01-01T00:02:00.000Z",
+      "heldBy": {
+        "name": "Kiro IDE"
+      },
+      "runningTurn": {
+        "user": {
+          "text": "<占位：用户消息>"
+        },
+        "steps": [
+          {
+            "type": "tool",
+            "title": "Run Command",
+            "command": "npm test"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "sess_00000007-0000-4000-8000-000000000007",
+      "cwd": "/workspace/example-3",
+      "title": "<占位：会话标题>",
+      "updatedAt": "2026-01-01T00:01:00.000Z",
+      "source": "remote",
+      "status": "failed"
+    }
+  ],
+  "prompt": {
+    "rules": [
+      {
+        "textContains": "[审批]",
+        "turn": {
+          "steps": [
+            {
+              "type": "tool",
+              "title": "Write hello to acpprobe.txt",
+              "command": "echo hello > acpprobe.txt"
+            },
+            {
+              "type": "message",
+              "text": "已完成。",
+              "chunks": 3
+            }
+          ]
+        }
+      },
+      {
+        "textContains": "[长任务]",
+        "turn": {
+          "steps": [
+            {
+              "type": "thought",
+              "text": "<占位：思考片段>",
+              "chunks": 4
+            },
+            {
+              "type": "message",
+              "text": "1, 2, 3, ",
+              "chunks": 3,
+              "chunkDelayMs": 20
+            },
+            {
+              "type": "wait",
+              "ms": 600000
+            }
+          ]
+        }
+      },
+      {
+        "textContains": "[额度]",
+        "turn": {
+          "error": {
+            "preset": "usageLimit"
+          }
+        }
+      }
+    ],
+    "default": {
+      "steps": [
+        {
+          "type": "message",
+          "text": "好的，已收到。",
+          "chunks": 2
+        }
+      ]
+    }
+  }
+}

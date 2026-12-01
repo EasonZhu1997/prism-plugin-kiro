@@ -1,0 +1,43 @@
+id: kiro
+schema_version: 1
+display_name: Kiro
+description: 让 Prism 通过 Kiro CLI 的原生 ACP（kiro-cli acp --agent-engine=v3）连接本机 Kiro 会话，支持会话列表、继续/新建会话、流式进度、历史流、等待任务、中断、工具审批、模型与推理强度切换、Vibe/Spec（计划模式）、权限（Autopilot/Supervised）切换、重命名与删除以及图片附件。
+icon_url: https://registry.npmmirror.com/@lobehub/icons-static-avatar/latest/files/avatars/kiro.webp
+icon_svg_url: https://registry.npmmirror.com/@lobehub/icons-static-svg/latest/files/icons/kiro.svg
+version: 0.1.0
+plugin_protocol_version: "4"
+# 统一诊断依赖 Hub 0.1.24 的诊断协议。
+min_hub_version: 0.1.24
+integration_mode: protocol-native
+transport: process
+runtime_modes: [native]
+default_runtime_mode: native
+runtime_controls:
+  native:
+    model: stable # 经 session/set_config_option（configId=model）
+    reasoning: stable # 经 session/set_config_option（configId=effortLevel）
+    permission: stable # 经 session/set_config_option（configId=autopilot）：on 为 Autopilot，off 为 Supervised（修改前请求审批）
+runtime_operations:
+  native:
+    rename: direct # 经 Kiro 的会话重命名扩展方法
+    delete: direct # 经 session/delete 或 Kiro 的会话删除扩展方法
+    pin: unsupported
+    archive: unsupported
+# 插件自行启动并独占 kiro-cli，不走 Hub 托管启动，因此不声明 managed_launch 与 managed_launch_specs。
+command: ["./bin/prism-plugin-kiro"]
+capabilities:
+  native_visible_input: true
+  native_visible_output: true
+  can_attach_session: true
+  can_start_session_with_message: true
+  can_open_draft: true
+  can_list_sessions: true
+  can_read_history: true
+  can_interrupt: true
+  can_approval: true
+  can_forward_sync: true
+  can_reverse_sync: true
+  can_plugin_wide_watch: false
+  can_wait_run: true
+  can_read_status: false
+  can_control_session: true

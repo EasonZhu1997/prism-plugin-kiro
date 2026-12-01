@@ -1,0 +1,60 @@
+{
+  "method": "_kiro/session/delete",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p4.session_delete_c_unloaded",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 16,
+      "request": {
+        "sessionId": "sess_00000003-0000-4000-8000-000000000003"
+      },
+      "result": {
+        "success": true
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [
+              "sess_00000003-0000-4000-8000-000000000003"
+            ],
+            "upserted": []
+          }
+        }
+      ]
+    },
+    {
+      "step": "p4.session_delete_a_loaded",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 20,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "success": true
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [
+              "sess_00000001-0000-4000-8000-000000000001"
+            ],
+            "upserted": []
+          }
+        }
+      ]
+    }
+  ]
+}

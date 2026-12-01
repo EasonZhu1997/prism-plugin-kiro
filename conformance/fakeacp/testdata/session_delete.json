@@ -1,0 +1,65 @@
+{
+  "method": "session/delete",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_delete_b_loaded",
+      "proc": "p1",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 28,
+      "request": {
+        "sessionId": "sess_00000002-0000-4000-8000-000000000002"
+      },
+      "result": {},
+      "notifications": [
+        {
+          "_fixtureNote": "插件应忽略此类通知；参数只保留顶层键与取值类型",
+          "jsonrpc": "2.0",
+          "method": "_kiro/mcp/status",
+          "params": {
+            "servers": "<数组，0 项>",
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [
+              "sess_00000002-0000-4000-8000-000000000002"
+            ],
+            "upserted": []
+          }
+        }
+      ]
+    },
+    {
+      "step": "p4.session_delete_d_unloaded",
+      "proc": "p4",
+      "kind": "call",
+      "advertised": true,
+      "outcome": "ok",
+      "elapsedMs": 14,
+      "request": {
+        "sessionId": "sess_00000004-0000-4000-8000-000000000004"
+      },
+      "result": {},
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [
+              "sess_00000004-0000-4000-8000-000000000004"
+            ],
+            "upserted": []
+          }
+        }
+      ]
+    }
+  ]
+}

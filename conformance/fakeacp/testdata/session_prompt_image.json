@@ -1,0 +1,376 @@
+{
+  "method": "session/prompt",
+  "scenario": "带 8x8 纯色 PNG 图片内容块的 prompt",
+  "status": "已实测",
+  "kiroVersion": "3.7.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p1.session_prompt_image",
+      "proc": "p1",
+      "kind": "call",
+      "outcome": "ok",
+      "elapsedMs": 2102,
+      "request": {
+        "prompt": [
+          {
+            "text": "<占位：用户消息>",
+            "type": "text"
+          },
+          {
+            "data": "<占位：base64 数据>",
+            "mimeType": "image/png",
+            "type": "image"
+          }
+        ],
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "stopReason": "end_turn"
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "kind": "user_message_id_assigned",
+                  "userMessageId": "8042982a-ea6b-47e3-a5f7-07712177ff5c"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [],
+            "upserted": [
+              {
+                "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+                "status": "in_progress",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "activity": {
+                    "pausedWorkflows": 0,
+                    "runningWorkflows": 0,
+                    "turnActive": true
+                  },
+                  "focus": {
+                    "status": "in_progress"
+                  },
+                  "kind": "focus_update",
+                  "status": "in_progress"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "boundarySource": "observed",
+                  "executionId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1",
+                  "kind": "turn_start",
+                  "messageId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1-turn-start",
+                  "timestamp": "2026-11-29T13:18:38.529Z",
+                  "turnId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1",
+                  "turnStart": true,
+                  "userMessageTag": "prompt_eb09db96-c2ff-4301-981d-af418619f225"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "executionId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1",
+                  "replayId": "b89c68ef-a56b-4b7b-883d-553d4979dfeb-say",
+                  "turnId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1"
+                }
+              },
+              "content": {
+                "text": "<占位：助手回复片段>",
+                "type": "text"
+              },
+              "sessionUpdate": "agent_message_chunk"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "contextUsage": {
+                    "usagePercentage": 0.7632
+                  },
+                  "kind": "context_usage",
+                  "usagePercentage": 0.7632
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "breakdown": {
+                    "contextFiles": {
+                      "items": [],
+                      "percent": 0,
+                      "tokens": 0
+                    },
+                    "kiroResponses": {
+                      "percent": 0.1,
+                      "tokens": 37
+                    },
+                    "memory": {
+                      "percent": 0,
+                      "tokens": 0
+                    },
+                    "sessionFiles": {
+                      "items": [],
+                      "percent": 0,
+                      "tokens": 0
+                    },
+                    "tools": {
+                      "builtin": {
+                        "percent": 0.5,
+                        "tokens": 4543
+                      },
+                      "mcp": {
+                        "percent": 0,
+                        "tokens": 0
+                      },
+                      "percent": 0.5,
+                      "tokens": 4543
+                    },
+                    "yourPrompts": {
+                      "percent": 0.2,
+                      "tokens": 53
+                    }
+                  },
+                  "contextUsage": {
+                    "usagePercentage": 0.7632
+                  },
+                  "kind": "context_usage",
+                  "usagePercentage": 0.7632
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "elapsedTime": 2052,
+                  "executionId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1",
+                  "kind": "turn_completion",
+                  "promptTurnSummaries": [
+                    {
+                      "unit": "credit",
+                      "unitPlural": "credits",
+                      "usage": 0.015435288225538973
+                    }
+                  ],
+                  "requestIds": [
+                    "00000000-0000-4000-8000-000000000000"
+                  ],
+                  "status": "success",
+                  "turnId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "credits": [
+                    {
+                      "unit": "credit",
+                      "unitPlural": "credits",
+                      "usage": 0.06665631757877281
+                    }
+                  ],
+                  "kind": "session_usage"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "_kiro/sessions/changed",
+          "params": {
+            "deleted": [],
+            "upserted": [
+              {
+                "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+                "status": "idle",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "boundarySource": "observed",
+                  "executionId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1",
+                  "kind": "turn_end",
+                  "messageId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1-turn-end",
+                  "stopReason": "end_turn",
+                  "timestamp": "2026-11-29T13:18:40.581Z",
+                  "turnEnd": {
+                    "stopReason": "end_turn"
+                  },
+                  "turnId": "d3f79aa1-6e3f-4c12-8fb2-7b2f46d611d1"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "activity": {
+                    "pausedWorkflows": 0,
+                    "runningWorkflows": 0,
+                    "turnActive": false
+                  },
+                  "focus": {
+                    "status": "idle"
+                  },
+                  "kind": "focus_update",
+                  "status": "idle"
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "_meta": {
+                "kiro": {
+                  "breakdown": {
+                    "contextFiles": {
+                      "items": [],
+                      "percent": 0,
+                      "tokens": 0
+                    },
+                    "kiroResponses": {
+                      "percent": 0.1,
+                      "tokens": 38
+                    },
+                    "memory": {
+                      "percent": 0,
+                      "tokens": 0
+                    },
+                    "sessionFiles": {
+                      "items": [],
+                      "percent": 0,
+                      "tokens": 0
+                    },
+                    "tools": {
+                      "builtin": {
+                        "percent": 0.5,
+                        "tokens": 4543
+                      },
+                      "mcp": {
+                        "percent": 0,
+                        "tokens": 0
+                      },
+                      "percent": 0.5,
+                      "tokens": 4543
+                    },
+                    "yourPrompts": {
+                      "percent": 0.2,
+                      "tokens": 73
+                    }
+                  },
+                  "contextUsage": {
+                    "summarizationThreshold": 80,
+                    "usagePercentage": 0.7632
+                  },
+                  "kind": "context_usage",
+                  "summarizationThreshold": 80,
+                  "usagePercentage": 0.7632
+                }
+              },
+              "sessionUpdate": "session_info_update"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

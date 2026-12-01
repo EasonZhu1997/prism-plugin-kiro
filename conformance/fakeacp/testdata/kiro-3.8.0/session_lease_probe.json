@@ -1,0 +1,1314 @@
+{
+  "method": "_session/steer/clear",
+  "scenario": "用需要写入租约的 _session/steer/clear 探测会话占用：Turn 进行中（审批待处理）与空闲时非持有方都被拒，持有方 session/close 之后可以取得占用；另含非持有方的 session/set_config_option（成功）",
+  "status": "已实测",
+  "kiroVersion": "3.8.0",
+  "source": "conformance/acpprobe 对真实 kiro-cli 的实测记录，已脱敏",
+  "exchanges": [
+    {
+      "step": "p2.session_steer_clear_approval_pending",
+      "proc": "p2",
+      "kind": "call",
+      "advertised": false,
+      "outcome": "rpc_error",
+      "elapsedMs": 11,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "error": {
+        "code": -32000,
+        "data": {
+          "errorType": "SessionHeldElsewhereError",
+          "retryErrorType": "CLIENT_ERROR"
+        },
+        "message": "This session is loaded in another program, prism-plugin-kiro (pid 7528), which owns its execution. Close the session there to drive it from here."
+      }
+    },
+    {
+      "step": "p3.session_steer_clear_while_p1_holds",
+      "proc": "p3",
+      "kind": "call",
+      "advertised": false,
+      "outcome": "rpc_error",
+      "elapsedMs": 8,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "error": {
+        "code": -32000,
+        "data": {
+          "errorType": "SessionHeldElsewhereError",
+          "retryErrorType": "CLIENT_ERROR"
+        },
+        "message": "This session is loaded in another program, prism-plugin-kiro (pid 7528), which owns its execution. Close the session there to drive it from here."
+      }
+    },
+    {
+      "step": "p3.session_set_config_option_while_p1_holds",
+      "proc": "p3",
+      "kind": "call",
+      "outcome": "ok",
+      "elapsedMs": 14,
+      "request": {
+        "configId": "autopilot",
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+        "value": "on"
+      },
+      "result": {
+        "configOptions": [
+          {
+            "category": "mode",
+            "currentValue": "quick-spec",
+            "id": "mode",
+            "name": "Mode",
+            "options": [
+              {
+                "_meta": {
+                  "kiro": {
+                    "resource": {
+                      "resourceType": "agent",
+                      "source": {
+                        "origin": "bundled"
+                      }
+                    },
+                    "source": "bundled"
+                  }
+                },
+                "description": "General coding assistance",
+                "name": "Default",
+                "value": "vibe"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "resource": {
+                      "resourceType": "agent",
+                      "source": {
+                        "origin": "bundled"
+                      }
+                    },
+                    "source": "bundled"
+                  }
+                },
+                "description": "Structured feature development",
+                "name": "Spec",
+                "value": "spec"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "resource": {
+                      "resourceType": "agent",
+                      "source": {
+                        "origin": "bundled"
+                      }
+                    },
+                    "source": "bundled"
+                  }
+                },
+                "description": "Fast spec workflow: clarify, then auto-generate requirements, design, and tasks",
+                "name": "Quick Spec",
+                "value": "quick-spec"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "resource": {
+                      "resourceType": "agent",
+                      "source": {
+                        "origin": "bundled"
+                      }
+                    },
+                    "source": "bundled"
+                  }
+                },
+                "description": "Structured bug-fix workflow: investigate, diagnose, and resolve bugs",
+                "name": "Bug Fix",
+                "value": "bug-fix"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "resource": {
+                      "resourceType": "agent",
+                      "source": {
+                        "origin": "bundled"
+                      }
+                    },
+                    "source": "bundled",
+                    "welcomeMessage": "Transform any idea into fully working code. What do you want to build today?"
+                  }
+                },
+                "description": "Plan-only mode that helps break ideas down into an implementation plan without making any changes",
+                "name": "Plan",
+                "value": "plan"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "resource": {
+                      "resourceType": "agent",
+                      "source": {
+                        "origin": "bundled"
+                      }
+                    },
+                    "source": "bundled"
+                  }
+                },
+                "description": "Autonomous agent execution",
+                "name": "Autonomous",
+                "value": "autonomous"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "resource": {
+                      "resourceType": "agent",
+                      "source": {
+                        "origin": "bundled"
+                      }
+                    },
+                    "source": "bundled"
+                  }
+                },
+                "description": "Behavioral, narrative code review of a local or PR diff. Writes a review document and a verdict.",
+                "name": "semantic_reviewer",
+                "value": "semantic_reviewer"
+              }
+            ],
+            "type": "select"
+          },
+          {
+            "category": "model",
+            "currentValue": "auto",
+            "id": "model",
+            "name": "Model",
+            "options": [
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 1,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Models chosen by task for optimal usage and consistent quality",
+                "name": "auto",
+                "value": "auto"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "medium",
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 2,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Claude Opus 5.5 model with 1M context window",
+                "name": "claude-opus-5.5",
+                "value": "claude-opus-5.5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 1.3,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Claude Sonnet 5.5 model with 1M context window",
+                "name": "claude-sonnet-5.5",
+                "value": "claude-sonnet-5.5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "medium",
+                    "defaultThinkingEnabled": true,
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 0.06,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": true
+                  }
+                },
+                "description": "Claude Haiku 5.5 model with 1M context window",
+                "name": "claude-haiku-5.5",
+                "value": "claude-haiku-5.5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "effortLevels": [
+                      "none",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "reasoning",
+                    "hasEffort": true,
+                    "rateMultiplier": 4.4,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "OpenAI GPT 5.6 Sol with 1M context window",
+                "name": "gpt-5.6-sol",
+                "value": "gpt-5.6-sol"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "effortLevels": [
+                      "none",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "reasoning",
+                    "hasEffort": true,
+                    "rateMultiplier": 2.2,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "OpenAI GPT 5.6 Terra with 1M context window",
+                "name": "gpt-5.6-terra",
+                "value": "gpt-5.6-terra"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "effortLevels": [
+                      "none",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "reasoning",
+                    "hasEffort": true,
+                    "rateMultiplier": 0.6,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "OpenAI GPT 5.6 Luna with 1M context window",
+                "name": "gpt-5.6-luna",
+                "value": "gpt-5.6-luna"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh"
+                    ],
+                    "effortSchemaPath": "reasoning",
+                    "hasEffort": true,
+                    "rateMultiplier": 2.7,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Experimental preview of xAI Grok 4.7",
+                "name": "grok-4.7",
+                "value": "grok-4.7"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "defaultThinkingEnabled": true,
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 2.2,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": true
+                  }
+                },
+                "description": "Claude Opus 5 model with 1M context window",
+                "name": "claude-opus-5",
+                "value": "claude-opus-5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "defaultThinkingEnabled": true,
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 1.3,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": true
+                  }
+                },
+                "description": "Claude Sonnet 5 model with 1M context window",
+                "name": "claude-sonnet-5",
+                "value": "claude-sonnet-5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "defaultThinkingEnabled": true,
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 2.2,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": true
+                  }
+                },
+                "description": "Claude Opus 4.8 model with 1M context window",
+                "name": "claude-opus-4.8",
+                "value": "claude-opus-4.8"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "xhigh",
+                    "defaultThinkingEnabled": true,
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 2.2,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": true
+                  }
+                },
+                "description": "Claude Opus 4.7 model with 1M context window",
+                "name": "claude-opus-4.7",
+                "value": "claude-opus-4.7"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "defaultThinkingEnabled": true,
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 2.2,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": true
+                  }
+                },
+                "description": "Claude Opus 4.6 model with 1M context window",
+                "name": "claude-opus-4.6",
+                "value": "claude-opus-4.6"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "defaultEffortLevel": "high",
+                    "defaultThinkingEnabled": true,
+                    "effortLevels": [
+                      "low",
+                      "medium",
+                      "high",
+                      "max"
+                    ],
+                    "effortSchemaPath": "output_config",
+                    "hasEffort": true,
+                    "rateMultiplier": 1.3,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": true
+                  }
+                },
+                "description": "Claude Sonnet 4.6 model with 1M context window",
+                "name": "claude-sonnet-4.6",
+                "value": "claude-sonnet-4.6"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 2.2,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Claude Opus 4.5 model",
+                "name": "claude-opus-4.5",
+                "value": "claude-opus-4.5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 1.3,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Claude Sonnet 4.5 model",
+                "name": "claude-sonnet-4.5",
+                "value": "claude-sonnet-4.5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 0.4,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "The latest Claude Haiku model",
+                "name": "claude-haiku-4.5",
+                "value": "claude-haiku-4.5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 0.25,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Experimental preview of DeepSeek V3.2",
+                "name": "deepseek-3.2",
+                "value": "deepseek-3.2"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 0.25,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "MiniMax M2.5 model",
+                "name": "minimax-m2.5",
+                "value": "minimax-m2.5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 0.15,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Experimental preview of MiniMax M2.1",
+                "name": "minimax-m2.1",
+                "value": "minimax-m2.1"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 0.5,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "GLM-5 model",
+                "name": "glm-5",
+                "value": "glm-5"
+              },
+              {
+                "_meta": {
+                  "kiro": {
+                    "hasEffort": false,
+                    "rateMultiplier": 0.05,
+                    "rateUnit": "Credit",
+                    "thinkingToggleable": false
+                  }
+                },
+                "description": "Experimental preview of Qwen3 Coder Next",
+                "name": "qwen3-coder-next",
+                "value": "qwen3-coder-next"
+              }
+            ],
+            "type": "select"
+          },
+          {
+            "currentValue": "off",
+            "description": "Allow this session to reflect on new memory",
+            "id": "memoryReflection",
+            "name": "Memory reflection",
+            "options": [
+              {
+                "name": "On",
+                "value": "on"
+              },
+              {
+                "name": "Off",
+                "value": "off"
+              }
+            ],
+            "type": "select"
+          },
+          {
+            "currentValue": "on",
+            "id": "autopilot",
+            "name": "Autopilot",
+            "options": [
+              {
+                "description": "Agent executes tools without confirmation",
+                "name": "Autopilot",
+                "value": "on"
+              },
+              {
+                "description": "Agent asks for approval before file changes",
+                "name": "Supervised",
+                "value": "off"
+              }
+            ],
+            "type": "select"
+          },
+          {
+            "currentValue": "off",
+            "description": "Let other sessions message this session, and let it message them",
+            "id": "sessionToolsMessaging",
+            "name": "Session messaging",
+            "options": [
+              {
+                "name": "On",
+                "value": "on"
+              },
+              {
+                "name": "Off",
+                "value": "off"
+              }
+            ],
+            "type": "select"
+          },
+          {
+            "currentValue": "enabled",
+            "id": "contentCollection",
+            "name": "Content Collection",
+            "options": [
+              {
+                "description": "Allow content to be used for service improvement",
+                "name": "Enabled",
+                "value": "enabled"
+              },
+              {
+                "description": "Opt out of content collection",
+                "name": "Disabled",
+                "value": "disabled"
+              }
+            ],
+            "type": "select"
+          }
+        ]
+      },
+      "notifications": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "sess_00000001-0000-4000-8000-000000000001",
+            "update": {
+              "configOptions": [
+                {
+                  "category": "mode",
+                  "currentValue": "quick-spec",
+                  "id": "mode",
+                  "name": "Mode",
+                  "options": [
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "General coding assistance",
+                      "name": "Default",
+                      "value": "vibe"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Structured feature development",
+                      "name": "Spec",
+                      "value": "spec"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Fast spec workflow: clarify, then auto-generate requirements, design, and tasks",
+                      "name": "Quick Spec",
+                      "value": "quick-spec"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Structured bug-fix workflow: investigate, diagnose, and resolve bugs",
+                      "name": "Bug Fix",
+                      "value": "bug-fix"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled",
+                          "welcomeMessage": "Transform any idea into fully working code. What do you want to build today?"
+                        }
+                      },
+                      "description": "Plan-only mode that helps break ideas down into an implementation plan without making any changes",
+                      "name": "Plan",
+                      "value": "plan"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Autonomous agent execution",
+                      "name": "Autonomous",
+                      "value": "autonomous"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "resource": {
+                            "resourceType": "agent",
+                            "source": {
+                              "origin": "bundled"
+                            }
+                          },
+                          "source": "bundled"
+                        }
+                      },
+                      "description": "Behavioral, narrative code review of a local or PR diff. Writes a review document and a verdict.",
+                      "name": "semantic_reviewer",
+                      "value": "semantic_reviewer"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "category": "model",
+                  "currentValue": "auto",
+                  "id": "model",
+                  "name": "Model",
+                  "options": [
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 1,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Models chosen by task for optimal usage and consistent quality",
+                      "name": "auto",
+                      "value": "auto"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "medium",
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 2,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Claude Opus 5.5 model with 1M context window",
+                      "name": "claude-opus-5.5",
+                      "value": "claude-opus-5.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 1.3,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Claude Sonnet 5.5 model with 1M context window",
+                      "name": "claude-sonnet-5.5",
+                      "value": "claude-sonnet-5.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "medium",
+                          "defaultThinkingEnabled": true,
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 0.06,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": true
+                        }
+                      },
+                      "description": "Claude Haiku 5.5 model with 1M context window",
+                      "name": "claude-haiku-5.5",
+                      "value": "claude-haiku-5.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "effortLevels": [
+                            "none",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "reasoning",
+                          "hasEffort": true,
+                          "rateMultiplier": 4.4,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "OpenAI GPT 5.6 Sol with 1M context window",
+                      "name": "gpt-5.6-sol",
+                      "value": "gpt-5.6-sol"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "effortLevels": [
+                            "none",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "reasoning",
+                          "hasEffort": true,
+                          "rateMultiplier": 2.2,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "OpenAI GPT 5.6 Terra with 1M context window",
+                      "name": "gpt-5.6-terra",
+                      "value": "gpt-5.6-terra"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "effortLevels": [
+                            "none",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "reasoning",
+                          "hasEffort": true,
+                          "rateMultiplier": 0.6,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "OpenAI GPT 5.6 Luna with 1M context window",
+                      "name": "gpt-5.6-luna",
+                      "value": "gpt-5.6-luna"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh"
+                          ],
+                          "effortSchemaPath": "reasoning",
+                          "hasEffort": true,
+                          "rateMultiplier": 2.7,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Experimental preview of xAI Grok 4.7",
+                      "name": "grok-4.7",
+                      "value": "grok-4.7"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "defaultThinkingEnabled": true,
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 2.2,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": true
+                        }
+                      },
+                      "description": "Claude Opus 5 model with 1M context window",
+                      "name": "claude-opus-5",
+                      "value": "claude-opus-5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "defaultThinkingEnabled": true,
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 1.3,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": true
+                        }
+                      },
+                      "description": "Claude Sonnet 5 model with 1M context window",
+                      "name": "claude-sonnet-5",
+                      "value": "claude-sonnet-5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "defaultThinkingEnabled": true,
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 2.2,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": true
+                        }
+                      },
+                      "description": "Claude Opus 4.8 model with 1M context window",
+                      "name": "claude-opus-4.8",
+                      "value": "claude-opus-4.8"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "xhigh",
+                          "defaultThinkingEnabled": true,
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 2.2,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": true
+                        }
+                      },
+                      "description": "Claude Opus 4.7 model with 1M context window",
+                      "name": "claude-opus-4.7",
+                      "value": "claude-opus-4.7"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "defaultThinkingEnabled": true,
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 2.2,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": true
+                        }
+                      },
+                      "description": "Claude Opus 4.6 model with 1M context window",
+                      "name": "claude-opus-4.6",
+                      "value": "claude-opus-4.6"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "defaultEffortLevel": "high",
+                          "defaultThinkingEnabled": true,
+                          "effortLevels": [
+                            "low",
+                            "medium",
+                            "high",
+                            "max"
+                          ],
+                          "effortSchemaPath": "output_config",
+                          "hasEffort": true,
+                          "rateMultiplier": 1.3,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": true
+                        }
+                      },
+                      "description": "Claude Sonnet 4.6 model with 1M context window",
+                      "name": "claude-sonnet-4.6",
+                      "value": "claude-sonnet-4.6"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 2.2,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Claude Opus 4.5 model",
+                      "name": "claude-opus-4.5",
+                      "value": "claude-opus-4.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 1.3,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Claude Sonnet 4.5 model",
+                      "name": "claude-sonnet-4.5",
+                      "value": "claude-sonnet-4.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.4,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "The latest Claude Haiku model",
+                      "name": "claude-haiku-4.5",
+                      "value": "claude-haiku-4.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.25,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Experimental preview of DeepSeek V3.2",
+                      "name": "deepseek-3.2",
+                      "value": "deepseek-3.2"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.25,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "MiniMax M2.5 model",
+                      "name": "minimax-m2.5",
+                      "value": "minimax-m2.5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.15,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Experimental preview of MiniMax M2.1",
+                      "name": "minimax-m2.1",
+                      "value": "minimax-m2.1"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.5,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "GLM-5 model",
+                      "name": "glm-5",
+                      "value": "glm-5"
+                    },
+                    {
+                      "_meta": {
+                        "kiro": {
+                          "hasEffort": false,
+                          "rateMultiplier": 0.05,
+                          "rateUnit": "Credit",
+                          "thinkingToggleable": false
+                        }
+                      },
+                      "description": "Experimental preview of Qwen3 Coder Next",
+                      "name": "qwen3-coder-next",
+                      "value": "qwen3-coder-next"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "off",
+                  "description": "Allow this session to reflect on new memory",
+                  "id": "memoryReflection",
+                  "name": "Memory reflection",
+                  "options": [
+                    {
+                      "name": "On",
+                      "value": "on"
+                    },
+                    {
+                      "name": "Off",
+                      "value": "off"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "on",
+                  "id": "autopilot",
+                  "name": "Autopilot",
+                  "options": [
+                    {
+                      "description": "Agent executes tools without confirmation",
+                      "name": "Autopilot",
+                      "value": "on"
+                    },
+                    {
+                      "description": "Agent asks for approval before file changes",
+                      "name": "Supervised",
+                      "value": "off"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "off",
+                  "description": "Let other sessions message this session, and let it message them",
+                  "id": "sessionToolsMessaging",
+                  "name": "Session messaging",
+                  "options": [
+                    {
+                      "name": "On",
+                      "value": "on"
+                    },
+                    {
+                      "name": "Off",
+                      "value": "off"
+                    }
+                  ],
+                  "type": "select"
+                },
+                {
+                  "currentValue": "enabled",
+                  "id": "contentCollection",
+                  "name": "Content Collection",
+                  "options": [
+                    {
+                      "description": "Allow content to be used for service improvement",
+                      "name": "Enabled",
+                      "value": "enabled"
+                    },
+                    {
+                      "description": "Opt out of content collection",
+                      "name": "Disabled",
+                      "value": "disabled"
+                    }
+                  ],
+                  "type": "select"
+                }
+              ],
+              "sessionUpdate": "config_option_update"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "p3.session_steer_clear_after_p1_close",
+      "proc": "p3",
+      "kind": "call",
+      "advertised": false,
+      "outcome": "ok",
+      "elapsedMs": 5,
+      "request": {
+        "sessionId": "sess_00000001-0000-4000-8000-000000000001"
+      },
+      "result": {
+        "cleared": true,
+        "messageIds": []
+      }
+    }
+  ]
+}
