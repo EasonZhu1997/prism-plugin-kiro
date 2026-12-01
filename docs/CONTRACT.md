@@ -458,7 +458,7 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
     5. Live 历史流不变：history.go 已按流节流（historyLiveInterval 为 200 毫秒，可见内容没有变化时不推送，Turn 结束时立即推送），没有逐片段推送。
   - 验证：internal/adapter/subscribe_coalesce_test.go 在手动时钟上检查 300 个片段的突发恰好产生 2 条回复进度事件（静默之后的第一条与终态之前推出的一条），以及窗口、内容比较、其他事件之前先推出、终态之后不再推送、退订与关闭时丢弃、多会话互不影响。一致性驱动新增第 9 步“回复片段的突发”（驱动共 21 步）：会话 A 收到 300 个没有间隔的回复片段，回复进度事件少于片段数且不超过 2 + 耗时/200 毫秒条，文本只增不减，终态之前的最后一条是完整回复。
 
-“Kiro CLI 3.8.0 复核”一节“留到下一个检查点的事项”中，第 2、3 项不需要改代码，已作为已知限制写入 README（第 18、19 条）。
+“Kiro CLI 3.8.0 复核”一节“留到下一个检查点的事项”中，第 1 项已经改了插件的历史组装（见该项的“处理”）；第 2、3 项不需要改代码，已作为已知限制写入 README（第 18、19 条）。
 
 ## 夹具清单与格式
 
@@ -502,15 +502,25 @@ kiro-cli 用 `~/.kiro` 下的租约文件协调多个进程。实测（ACP 行�
 
 没有。D1–D13 依据的形状与行为在 3.8.0 上逐项与 3.7.x 相同，见下文“逐项对比”。
 
-本次另外实测到几项与版本无关、和设计假设不完全相符的行为，列在下一小节，留到下一个检查点报告。其中第 1 项需要改插件的历史组装，其余各项不需要改代码。
+本次另外实测到几项与版本无关、和设计假设不完全相符的行为，列在下一小节，留到下一个检查点报告。其中第 1 项已经改了插件的历史组装（提交“fix: 历史流把 steer 引导消息并入当前 Turn”，见该项的“处理”），其余各项不需要改代码。
 
 ### 留到下一个检查点的事项（新实测，与版本无关）
 
-1. **引导消息会进入会话正文**（已实测）。`_session/steer` 仍未公布，插件按 D10 不调用它；但 Kiro 自带客户端会用它（Turn 进行中用户继续输入时），这样的会话在回放与 `_kiro/session/history` 中多出两条 `user_message_chunk`，都没有 userMessageTag：
+1. **引导消息会进入会话正文**（已实测，已处理）。`_session/steer` 仍未公布，插件按 D10 不调用它；但 Kiro 自带客户端会用它（Turn 进行中用户继续输入时），这样的会话在回放与 `_kiro/session/history` 中多出两条 `user_message_chunk`，都没有 userMessageTag：
    - 引导消息本身：`_meta.kiro.source` 为 steer，messageId 形如 `steer-<uuid>`，位于投递时的位置（本次在 pending_interaction 与 interaction_resolved 之间，也就是同一个 Turn 的中间）。
    - Turn 结束后写入的边界标记：source 同样为 steer，messageId 形如 `steering_boundary_<uuid>`，文本为空，`_meta.kiro.steeringClearedIds` 列出已清除的引导消息。
 
-   设计（R17.3、D8）假设每个 Turn 只有一条用户消息。插件现在的历史分段（internal/adapter/history.go 的 historySegments）遇到 messageId 不同的用户消息就开始新的 Turn，这样的一个 Turn 会显示成三段：用户消息与等待中的工具调用、以引导消息为“用户消息”的回复、一段空白。建议的改动（本次没有改 internal/**）：internal/kiro/types.go 的 `_meta.kiro` 结构增加 source 与 steeringClearedIds；historySegments 把 source 为 steer 的用户消息并入当前 Turn（可以作为补充说明显示），跳过边界标记；Fake 的回放与历史补上这两种条目。夹具：`kiro-3.8.0/session_load_replay_limit.json`、`kiro-3.8.0/kiro_session_history_with_turns.json`。
+   设计（R17.3、D8）原先假设每个 Turn 只有一条用户消息。修复之前，插件的历史分段（internal/adapter/history.go 的 historySegments）遇到 messageId 不同的用户消息就开始新的 Turn，这样的一个 Turn 显示成三段：用户消息与等待中的工具调用、以引导消息为“用户消息”的回复、一段空白。夹具：`kiro-3.8.0/session_load_replay_limit.json`、`kiro-3.8.0/kiro_session_history_with_turns.json`。
+
+   处理（提交“fix: 历史流把 steer 引导消息并入当前 Turn”，需求 17.12）：
+   - internal/kiro/types.go 的 `_meta.kiro` 结构增加 source 与 steeringClearedIds，插件据此识别引导消息与边界标记。
+   - 引导消息并入它之前的 Turn，不开始新 Turn，也不改变 TurnID 与 OrderKey。它显示为助手消息 Progress 中 Kind 为 status 的步骤：标题为“用户追加：”加折叠成一行的文本，整个标题至多 200 个字符；Detail 为全文，与工具输出一样先截到 4000 个字符，再受整个 turn 事件的 2 MiB 预算约束；状态为 completed。它与工具步骤按出现顺序排列。没有文本的引导消息不成为步骤。
+   - 边界标记被跳过，不影响 Turn 的划分、内容与时间。
+   - 回放或历史的窗口从引导消息开始时，开头一段属于窗口之前的 Turn，不计入所需的 Turn 数，读取继续向前翻页。实测窗口只对齐到普通用户消息，这种情况由 Fake 的 WindowEdge 模拟。
+   - Fake 新增 steer 步骤：预置的历史 Turn 按脚本在相应位置产生引导消息，已结束的 Turn 在 turn_end 之后另有边界标记，形状取自 3.8.0 夹具；prompt 脚本不能使用 steer 步骤。
+   - 选择 status 步骤的理由：SDK 的 HistoryProgressStep.Kind 有 status；Hub 规定运行中的 Turn 固定为 [user text, progress]，中间内容不能作为独立的正文消息；Codex 插件也用 status 步骤显示运行提示。
+   - 代价：Turn 完成后 Panel 会折叠 progress，引导文本要展开才看得到。这一点尚未在 Panel 上目视确认。
+   - 插件仍不调用 `_session/steer`（D10）。插件发起的 Turn 期间会话由插件持有，实时历史流不受影响。
 2. **不持有会话的进程可以切换配置项**（已实测）。会话 A 被 p1 持有（空闲）时，p3 加载后调用 session/set_config_option，把 autopilot 从 off 改为 on，成功（两轮分别 9 与 14 毫秒），响应与随后的 config_option_update 与持有方调用时相同；新值写入会话，p1 关闭后重新加载仍为 on；p1 没有收到 config_option_update 或 `_kiro/sessions/changed`。设计中“切换若返回 SessionHeldElsewhereError（未实测）”的分支因此不会由 set_config_option 触发，保留为防御代码即可。可能的影响：Prism 对正在其他 Kiro 客户端打开的会话切换模型、推理强度或权限时，那个客户端内存中的设置不会随之更新（Kiro IDE 是否用同一套占用机制仍未测）。非持有方调用 session/set_mode 没有测试。夹具：`kiro-3.8.0/session_lease_probe.json`。
 3. **进程内第一次 session/new 可能还没有模型目录**（已实测一次）。正式探测中，kiro-cli 启动约 4 秒后的第一次 session/new，响应的 configOptions 没有 model，因此也没有 effortLevel；约 0.8 秒后的 config_option_update 才带上含 model 的完整列表。演练与 3.7.0 的各轮中，第一次 session/new 的响应都已有 model。推测模型目录在进程启动后从服务端异步获取。插件的 Option_Catalog 随 config_option_update 刷新（R13.4），不受影响；可能受影响的是 kiro-cli 刚启动后立即开始的草稿：D11 按 session/new 之后当时的目录应用推理强度，目录还没有 effortLevel 时只记警告、不应用；目录到达之前 `_meta.kiro.modelId` 是否生效没有测试。夹具：`kiro-3.8.0/session_new.json` 的 p1.session_new。
 4. **session/new 接受 `_meta.kiro.effortLevel`**（已实测）。以 `{"modelId":"claude-opus-5.5","effortLevel":"low"}` 新建的会话 E，effortLevel 的 currentValue 为 low（该模型默认 medium），会话清单 `_meta` 中多出 effortLevel，`_meta._meta.kiro` 回显请求。D11 中“`_meta.kiro.effortLevel` 未经测试”现在有了实测结果；D11 先 session/new、再用 session/set_config_option 应用推理强度的做法仍然成立，不需要改。夹具：`kiro-3.8.0/session_new.json` 的 p1.session_new_with_effort。
