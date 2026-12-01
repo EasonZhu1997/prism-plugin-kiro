@@ -415,6 +415,97 @@ func TestSubscribePollSkipsPluginTurn(t *testing.T) {
 	subscribeTestCheckHint(t, ev, sess, after, "")
 }
 
+// 覆盖：需求 13.6、13.1（设计决定 D14：轮询事件在推送之前、不持锁时构造）。构造之后、推送之前插件在该会话上发起了新的 Turn，
+// run.started 先推送：按空闲状态构造的 session.info 不再推送，不会排在 run.started 之后，按推送顺序合并到模拟的 Hub 缓存之后
+// 详情在 Turn 期间保持运行中（Panel 显示“停止生成”）。构造期间推送了其他事件时同样放弃，轮询状态恢复到这次比较之前，下一轮
+// 照常推送这处变化。测试在自己的 goroutine 中依次调用 subscribePollChanges、subscribeBuild 与 subscribeDeliver（轮询
+// goroutine 在 ManualClock 上计时，不会同时进行另一轮），在构造与推送之间注入事件，结果不依赖时序。
+func TestSubscribePollDropsStaleRefresh(t *testing.T) {
+	const sess, gate, title = "sess_subscribe-stale", "subscribe-stale-gate", "其他客户端改的标题"
+	// build 让其他客户端修改标题，在测试的 goroutine 中完成一轮读取与比较，构造这一轮的轮询事件但不推送。
+	build := func(t *testing.T, sc *fakeacp.Scenario) (*harness, *harnessCollector[pluginbridge.PluginEvent], subscribeChange, pluginbridge.PluginEvent, uint64) {
+		t.Helper()
+		h := harnessNew(t, sc, harnessManualClock())
+		other := subscribeTestOther(t, h)
+		sub := h.subscribe(h.native(sess))
+		subscribeTestAwaitIdle(t, h, sess)
+		other.rename(sess, title)
+		changes := h.a.subscribePollChanges(h.ctx)
+		if len(changes) != 1 || changes[0].sessionID != sess || !changes[0].retitled {
+			t.Fatalf("前提：这一轮应只发现会话 %s 的标题变化，实际发现 %d 处", sess, len(changes))
+		}
+		ev, mark, ok := h.a.subscribeBuild(changes[0])
+		if !ok || ev.Type != eventSessionInfo || detailTestEventDetail(t, ev)["status"] != statusIdle {
+			t.Fatalf("前提：应按空闲状态构造 session.info，实际为 %v、%s、%#v", ok, ev.Type, ev.Payload[payloadDetailSnapshot])
+		}
+		return h, sub, changes[0], ev, mark
+	}
+	isStale := func(stale pluginbridge.PluginEvent) func(pluginbridge.PluginEvent) bool {
+		return func(e pluginbridge.PluginEvent) bool { return e.ID == stale.ID }
+	}
+
+	t.Run("新 Turn 的 run.started", func(t *testing.T) {
+		sc := harnessSessionScenario(sess)
+		sc.Prompt.Default = &fakeacp.TurnSpec{Steps: []fakeacp.Step{
+			{Type: fakeacp.StepMessage, Text: "处理中。"},
+			{Type: fakeacp.StepGate, Name: gate},
+			{Type: fakeacp.StepMessage, Text: "完成。"},
+		}}
+		h, sub, c, stale, mark := build(t, sc)
+
+		turn := h.prompt(sess, "请处理")
+		sub.waitFor("新 Turn 的 run.started", func(e pluginbridge.PluginEvent) bool { return e.Type == eventRunStarted })
+		h.a.subscribeDeliver(c, stale, mark)
+
+		events := subscribeTestFlush(t, h, sub, sess)
+		if slices.ContainsFunc(events, isStale(stale)) {
+			t.Errorf("构造之后推送了 run.started，按空闲状态构造的轮询事件不应再推送：%s", subscribeCoalesceTestTypes(events))
+		}
+		store := detailTestHubStore{}
+		for _, e := range events {
+			if snap, ok := e.Payload[payloadDetailSnapshot].(map[string]any); ok {
+				store.apply(t, detailTestPrismConversationID, snap)
+			}
+		}
+		cached, _ := store.get(t, detailTestPrismConversationID)
+		if run := detailTestMap(cached["run"]); run["status"] != statusRunning || cached["primary_action"] != detailPrimaryInterrupt {
+			t.Errorf("Turn 进行中 Hub 缓存的详情应为运行中、主操作为中断，实际为 %#v、%#v", run, cached["primary_action"])
+		}
+
+		h.world.OpenGate(gate)
+		h.waitTurn(turn)
+		term := sub.waitFor("终态事件", subscribeTestIsTerminal)
+		if hint := subscribeTestHint(t, term); hint["title"] != title {
+			t.Errorf("终态事件的 session_hint 应带这一轮读到的新标题 %q，实际为 %#v", title, hint["title"])
+		}
+	})
+
+	t.Run("其他事件", func(t *testing.T) {
+		h, sub, c, stale, mark := build(t, harnessSessionScenario(sess))
+
+		subscribeTestFlush(t, h, sub, sess) // 构造与推送之间，该会话推送了另一个事件
+		h.a.subscribeDeliver(c, stale, mark)
+		events := subscribeTestFlush(t, h, sub, sess)
+		if slices.ContainsFunc(events, isStale(stale)) || len(subscribeTestDirectory(events)) != 0 {
+			t.Fatalf("构造期间推送了其他事件，这条轮询事件不应推送：%s", subscribeCoalesceTestTypes(events))
+		}
+		if w, _ := subscribeTestWatch(h, sess); w.last.Title == title || w.last.Title != c.prev.last.Title {
+			t.Errorf("放弃推送之后轮询状态应恢复到这次比较之前（上次看到的标题 %q），实际为 %q", c.prev.last.Title, w.last.Title)
+		}
+
+		subscribeTestPollOnce(t, h, true)
+		ev := sub.waitFor("下一轮的 session.info", subscribeTestIsDirectory)
+		after, _ := h.world.Session(sess)
+		subscribeTestCheckHint(t, ev, sess, after, "")
+		if ev.Type != eventSessionInfo || ev.Summary != subscribeSummaryTitleChanged || detailTestEventDetail(t, ev)["title"] != title {
+			t.Errorf("下一轮应推送带新标题的 session.info，实际为 %s、%q、%#v", ev.Type, ev.Summary, ev.Payload[payloadDetailSnapshot])
+		}
+		if n := len(subscribeTestDirectory(subscribeTestFlush(t, h, sub, sess))); n != 1 {
+			t.Errorf("这处变化应恰好推送一次，实际收到 %d 个目录事件", n)
+		}
+	})
+}
+
 // 覆盖：需求 13.6（比较规则：标题、updatedAt 与 status 任一变化即为变化，同一时刻的不同时区表示不算变化，其他字段不参与比较）
 func TestSubscribeChanged(t *testing.T) {
 	at := time.Date(2026, 11, 29, 13, 17, 54, 100_000_000, time.UTC)

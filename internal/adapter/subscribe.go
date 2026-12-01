@@ -50,6 +50,12 @@ package adapter
 // 上一次看到的记录由本文件保存，listSessions 等刷新会话缓存不影响比较。其他组推送带 session_hint 的事件（run.* 终态、重命名）
 // 或 session.deleted 之后，Hub 的会话目录已是最新：下一次比较只在标题与该提示不同时推送 session.info，插件自己的 Turn 带来
 // 的 updatedAt 与 status 变化不再重复推送；session/list 读取期间收到这类事件的会话本轮不比较（列表可能早于该事件）。
+//
+// 轮询事件在取得 mu 之前构造（构造要调用其他组的函数）。构造期间该会话又推送了其他事件时（例如插件新 Turn 的 run.started），
+// 轮询事件按构造时的状态给出的 detail_snapshot 与 session_hint 可能比它们旧：排在 run.started 之后的空闲详情会让 Hub 缓存的
+// 详情在整个 Turn 内显示为空闲（Panel 因此可能不显示“停止生成”），直到终态事件才纠正。轮询事件只是幂等的刷新，这时放弃推送，
+// 并把该会话的轮询状态恢复到这次比较之前：会话空闲之后的下一轮重新比较（其间其他组推送了目录提示时以提示为准，见上一段），
+// 变化仍在时照常推送（subscribeDeliver）。
 
 import (
 	"context"
@@ -159,6 +165,8 @@ type subscribeWatch struct {
 	hinted    bool
 	hintTitle string
 	hintSeq   uint64
+	// pushed 是推送给该会话订阅的事件数（deliverLocked 计数）：轮询事件构造期间它变化时放弃推送（subscribeDeliver）。
+	pushed uint64
 }
 
 // subscribeSub 是一个订阅：有界队列，以及把队列中的事件交给 out 的转发 goroutine（subscribePump）。
@@ -322,8 +330,11 @@ func (st *subscribeState) wakePoller() {
 }
 
 // deliverLocked 把 ev 追加到 sessionID 每个订阅的队列，返回其中开始丢弃事件的订阅所丢弃的事件类型（调用方解锁后记录日志）。
-// 调用方持有 st.mu。
+// 同时为该会话的轮询状态计数（subscribeWatch.pushed）。调用方持有 st.mu。
 func (st *subscribeState) deliverLocked(sessionID string, ev pluginbridge.PluginEvent) []string {
+	if w := st.watches[sessionID]; w != nil {
+		w.pushed++
+	}
 	var drops []string
 	for sub := range st.subs[sessionID] {
 		if dropped, first := sub.push(ev); first {
@@ -620,11 +631,20 @@ type subscribeChange struct {
 	rec      kiro.SessionSummary
 	deleted  bool
 	retitled bool
+	// prev 是这次比较之前的轮询状态（副本）：构造期间该会话推送了其他事件、放弃推送时据此恢复，下一轮重新比较。
+	prev subscribeWatch
 }
 
-// subscribePollOnce 读一次 session/list（以 a.responseDeadline 为限），比较全部被订阅、没有插件发起 Active_Turn 的会话，推送
-// 发现的变化。没有需要比较的会话时不读取；读取出错时（refreshSessionList 已记录日志）基线不变，下一轮再试。
+// subscribePollOnce 读一次 session/list 并比较（subscribePollChanges），逐个推送发现的变化（subscribeEmit）。
 func (a *Adapter) subscribePollOnce(ctx context.Context) {
+	for _, c := range a.subscribePollChanges(ctx) {
+		a.subscribeEmit(c)
+	}
+}
+
+// subscribePollChanges 读一次 session/list（以 a.responseDeadline 为限），比较全部被订阅、没有插件发起 Active_Turn 的会话，
+// 返回发现的变化。没有需要比较的会话时不读取；读取出错时（refreshSessionList 已记录日志）基线不变，下一轮再试。
+func (a *Adapter) subscribePollChanges(ctx context.Context) []subscribeChange {
 	st := a.subs
 	st.mu.Lock()
 	st.needBaseline = false
@@ -636,13 +656,13 @@ func (a *Adapter) subscribePollOnce(ctx context.Context) {
 	st.mu.Unlock()
 
 	if ids = a.subscribeIdle(ids); len(ids) == 0 {
-		return
+		return nil
 	}
 	lctx, cancel := a.withTimeout(ctx, a.responseDeadline)
 	list, err := a.refreshSessionList(lctx)
 	cancel()
 	if err != nil {
-		return
+		return nil
 	}
 	listed := make(map[string]kiro.SessionSummary, len(list))
 	for _, rec := range list {
@@ -658,9 +678,7 @@ func (a *Adapter) subscribePollOnce(ctx context.Context) {
 			titles[id] = subscribeHintTitle(rec)
 		}
 	}
-	for _, c := range a.subscribeCompare(ids, listed, titles, start) {
-		a.subscribeEmit(c)
-	}
+	return a.subscribeCompare(ids, listed, titles, start)
 }
 
 // subscribeIdle 返回 ids 中没有插件发起 Active_Turn 的会话。
@@ -690,7 +708,7 @@ func (a *Adapter) subscribeCompare(ids []string, listed map[string]kiro.SessionS
 			continue // 已退订，或读取期间其他组推送了该会话的目录提示（列表可能早于它），下一轮再比较
 		}
 		cur, present := listed[id]
-		change := subscribeChange{sessionID: id, watch: w, seq: w.hintSeq, rec: cur}
+		change := subscribeChange{sessionID: id, watch: w, seq: w.hintSeq, rec: cur, prev: *w}
 		switch {
 		case !w.seen:
 			// 第一次看到：只记录基线。从未看到过的会话不判为删除。
@@ -731,13 +749,29 @@ func (a *Adapter) subscribeCompare(ids []string, listed map[string]kiro.SessionS
 	return out
 }
 
-// subscribeEmit 构造并推送一处变化的事件：session.info（idle，设计决定 D13，见文件开头）带最新记录的 session_hint 与
+// subscribeEmit 构造并推送一处变化的事件（subscribeBuild 与 subscribeDeliver）。
+func (a *Adapter) subscribeEmit(c subscribeChange) {
+	if ev, mark, ok := a.subscribeBuild(c); ok {
+		a.subscribeDeliver(c, ev, mark)
+	}
+}
+
+// subscribeBuild 构造一处变化的事件：session.info（idle，设计决定 D13，见文件开头）带最新记录的 session_hint 与
 // detail_snapshot（D14：Hub 0.1.24 的详情缓存命中后只由事件刷新，其他客户端改的标题随之更新）；session.deleted（completed）
 // 带上一次看到的完整记录、change 为 deleted 的 session_hint，native_session 的 cwd 同样取自该记录（会话已不在缓存中）。两者的
-// session_hint 都经 sessionHintNow 带上与 listSessions 相同的 metadata。构造期间会话已退订、或其他组推送了该会话的目录提示
-// （比这次的列表新）时放弃。
-func (a *Adapter) subscribeEmit(c subscribeChange) {
-	var ev pluginbridge.PluginEvent
+// session_hint 都经 sessionHintNow 带上与 listSessions 相同的 metadata。mark 是构造之前推送给该会话的事件数
+// （subscribeWatch.pushed），交给 subscribeDeliver 判断构造期间是否推送了其他事件。构造要调用其他组的函数，因此不持有
+// st.mu；会话已退订或 adapter.close 之后 ok 为 false，不构造。
+func (a *Adapter) subscribeBuild(c subscribeChange) (ev pluginbridge.PluginEvent, mark uint64, ok bool) {
+	st := a.subs
+	st.mu.Lock()
+	if ok = !st.closed && st.watches[c.sessionID] == c.watch; ok {
+		mark = c.watch.pushed
+	}
+	st.mu.Unlock()
+	if !ok {
+		return ev, 0, false
+	}
 	if c.deleted {
 		native := a.nativeSessionPayload(c.sessionID)
 		if c.rec.Cwd != "" {
@@ -757,11 +791,27 @@ func (a *Adapter) subscribeEmit(c subscribeChange) {
 			payloadDetailSnapshot: a.detailSnapshot(c.sessionID),
 		})
 	}
+	return ev, mark, true
+}
+
+// subscribeDeliver 推送 subscribeBuild 构造的事件 ev（mark 是构造之前推送给该会话的事件数）。与 publishSessionEvent 相同，先推出
+// 待推送的回复进度事件（设计决定 D15；轮询只比较没有插件 Turn 的会话，通常没有）。下列情况放弃推送：
+//   - 会话已退订或 adapter.close；
+//   - 构造期间其他组推送了该会话的目录提示（比这次的列表新），之后的比较以该提示为准；
+//   - 构造期间该会话推送了其他事件（见文件开头）：ev 可能比它们旧，排在后面会把 Hub 缓存的详情或目录条目改回旧值。这时把轮询
+//     状态恢复到这次比较之前（c.prev），下一轮重新比较。
+func (a *Adapter) subscribeDeliver(c subscribeChange, ev pluginbridge.PluginEvent, mark uint64) {
 	st := a.subs
 	st.mu.Lock()
 	var drops []string
-	if !st.closed && st.watches[c.sessionID] == c.watch && c.watch.hintSeq == c.seq {
-		// 与 publishSessionEvent 相同：先推出待推送的回复进度事件（设计决定 D15；轮询只比较没有插件 Turn 的会话，通常没有）。
+	w := st.watches[c.sessionID]
+	switch {
+	case st.closed || w != c.watch || w.hintSeq != c.seq:
+		// 已退订、正在关闭，或有更新的目录提示：放弃。
+	case w.pushed != mark:
+		// 比较只改动了这三项；比较之后没有新的目录提示（hintSeq 未变），其他组也没有改动它们。
+		w.last, w.gone, w.hinted = c.prev.last, c.prev.gone, c.prev.hinted
+	default:
 		drops = st.flushProgressLocked(c.sessionID)
 		drops = append(drops, st.deliverLocked(c.sessionID, ev)...)
 	}
