@@ -18,6 +18,7 @@ var (
 )
 
 // maxPrompts 是一次探测至多发送的 prompt 数，与用户授权的额度一致；任何代码路径都不会超过它。
+// -max-prompts 可以把本次的上限调得更低（见 promptLimit）。
 const maxPrompts = 3
 
 // 探针发送的文本都是固定的无害内容，所有 prompt 都只针对一次性项目目录：第一个让 agent 在其中
@@ -101,6 +102,14 @@ func (s *scenario) finished() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.done
+}
+
+// promptLimit 返回本次至多发送的 prompt 数：-max-prompts 与 maxPrompts 中较小的一个。
+func (s *scenario) promptLimit() int {
+	if s.cfg.maxPrompts > 0 && s.cfg.maxPrompts < maxPrompts {
+		return s.cfg.maxPrompts
+	}
+	return maxPrompts
 }
 
 func (s *scenario) markFinished() {
@@ -477,6 +486,9 @@ func (s *scenario) sessionB(p1 *proc, a *sessionInfo, autopilotBefore string) er
 	}
 	s.rec.find("sessionNew.metaKiro", compareSelections(meta, b))
 	s.checkAutopilotDefault(p1, b, autopilotBefore)
+	if err := s.effortMeta(p1, b); err != nil {
+		return err
+	}
 	if c := b.Config["model"]; c != nil {
 		target := currentOf(a, "model")
 		if target == "" || target == c.Current || !slicesContain(c.Values, target) {
@@ -487,6 +499,34 @@ func (s *scenario) sessionB(p1 *proc, a *sessionInfo, autopilotBefore string) er
 		}
 	}
 	s.deleteSession(p1, "p1.session_delete_b_loaded", b.ID, true)
+	return s.stopErr()
+}
+
+// effortMeta 测试 session/new 的 _meta.kiro.effortLevel：会话 B 的当前模型公布了推理强度（configId 为
+// effortLevel）时，以同一模型与另一个推理强度新建会话 E，比较 E 报告的取值，随后删除 E。B 没有推理强度时
+// 只记录原因。
+func (s *scenario) effortMeta(p1 *proc, b *sessionInfo) error {
+	f := map[string]any{"sessionBModel": currentOf(b, "model")}
+	defer s.rec.find("sessionNew.metaKiroEffort", f)
+	c := b.Config["effortLevel"]
+	if c == nil {
+		f["skipped"] = "会话 B 的当前模型没有公布 effortLevel"
+		return nil
+	}
+	f["sessionBEffort"] = map[string]any{"current": c.Current, "values": c.Values}
+	target := firstOther(c.Values, c.Current)
+	if target == "" {
+		f["skipped"] = "effortLevel 只有一个取值"
+		return nil
+	}
+	meta := map[string]any{"modelId": currentOf(b, "model"), "effortLevel": target}
+	e, err := s.newSession(p1, "p1.session_new_with_effort", "E", map[string]any{"kiro": meta})
+	if err != nil {
+		f["error"] = err.Error()
+		return s.stopErr()
+	}
+	f["result"] = compareSelections(meta, e)
+	f["deleted"] = s.deleteSession(p1, "p1.session_delete_e_loaded", e.ID, false)
 	return s.stopErr()
 }
 
@@ -550,6 +590,7 @@ func (s *scenario) parseCaps(init map[string]any) {
 		"releaseCandidates":      release,
 		"sessionCloseAdvertised": s.sessCaps["close"] != nil,
 		"steerAdvertised":        s.ext["_session/steer"],
+		"steerClearAdvertised":   s.ext["_session/steer/clear"],
 		"resultMeta":             init["_meta"],
 	})
 }
@@ -739,12 +780,20 @@ func compareSelections(meta map[string]any, b *sessionInfo) map[string]any {
 
 // setConfig 调用一次 session/set_config_option 并记录结果与随后的更新。
 func (s *scenario) setConfig(p *proc, step string, sess *sessionInfo, configID, value string) bool {
+	return s.setConfigWith(p, step, sess, configID, value, "")
+}
+
+// setConfigWith 与 setConfig 相同，fixture 非空时记录写入该场景夹具。
+func (s *scenario) setConfigWith(p *proc, step string, sess *sessionInfo, configID, value, fixture string) bool {
 	if !s.guard(step, "session/set_config_option", sess.ID) {
 		return false
 	}
 	before := currentOf(sess, configID)
 	params := map[string]any{"sessionId": sess.ID, "configId": configID, "value": value}
 	cr := s.do(p, step, "session/set_config_option", params, 60*time.Second, 2*time.Second, nil)
+	if fixture != "" {
+		cr.ex.Fixture = fixture
+	}
 	f := map[string]any{"session": sess.Label, "configId": configID, "from": before, "to": value, "outcome": cr.ex.Outcome}
 	if cr.ex.Error != nil {
 		f["error"] = cr.ex.Error
@@ -922,10 +971,19 @@ func (s *scenario) leaseTests(p1, p2 *proc, a *sessionInfo) {
 	case "rpc_error":
 		s.leaseErr = held.ex.Error
 	case "ok":
-		lease["takeover"] = true
-		say("注意：%s 直接加载了 p1 持有的空闲会话", n)
+		lease["loadSucceededWhileHeld"] = true
+		say("注意：%s 加载了 p1 持有的空闲会话（加载本身不需要占用，下面用写入操作确认占用归属）", n)
 		// 另一个进程加载之后，p1 是否仍能读这个会话。
 		lease["p1HistoryAfterLoad"] = s.historyOnce(p1, "p1.session_history_after_"+n+"_load", a.ID, 1, s.historyFixture())
+		// 需要写入租约的调用：预期以 SessionHeldElsewhereError 拒绝；成功则说明第二个进程直接接管了会话。
+		probe := s.leaseProbe(p2, n+".session_steer_clear_while_p1_holds", a.ID)
+		lease["steerClearWhileHeld"] = probe
+		lease["writeTakeover"] = probe["outcome"] == "ok"
+		if probe["outcome"] == "ok" {
+			say("警告：%s 在 p1 持有会话时取得了写入租约（第二个进程直接接管了会话）", n)
+		}
+		// 非持有方切换配置项（插件的 permission.switch 对应的调用）：记录是否同样需要占用。
+		lease["setConfigWhileHeld"] = s.setConfigFromOther(p2, n+".session_set_config_option_while_p1_holds", a)
 	}
 
 	closed := s.closeSession(p1, "p1.session_close", a.ID)
@@ -947,8 +1005,38 @@ func (s *scenario) leaseTests(p1, p2 *proc, a *sessionInfo) {
 	lease["loadAfterCloseAttempts"] = attempts
 	lease["loadAfterClose"] = loadSummary(after, a.ID)
 	if after.ex.Outcome == "ok" {
+		// p1 已 session/close：同一写入调用应当成功，说明占用随 close 释放、已由第二个进程取得。
+		probe := s.leaseProbe(p2, n+".session_steer_clear_after_p1_close", a.ID)
+		lease["steerClearAfterClose"] = probe
+		lease["releasedByClose"] = probe["outcome"] == "ok"
 		lease["closeInSecond"] = callSummary(s.closeSession(p2, n+".session_close", a.ID))
 	}
+}
+
+// setConfigFromOther 由不持有会话的进程把会话 A 的 autopilot 切到另一个取值（只作用于探针自己的会话 A，
+// 之后不再发 prompt），记录它是否以 SessionHeldElsewhereError 被拒。会话 A 没有 autopilot 时跳过。
+func (s *scenario) setConfigFromOther(p *proc, step string, a *sessionInfo) map[string]any {
+	c := a.Config["autopilot"]
+	if c == nil {
+		s.skip(step, "session/set_config_option", "会话 A 没有 autopilot 配置项")
+		return map[string]any{"outcome": "skipped"}
+	}
+	target := firstOther(c.Values, c.Current)
+	if target == "" {
+		s.skip(step, "session/set_config_option", "autopilot 只有一个取值")
+		return map[string]any{"outcome": "skipped"}
+	}
+	from := c.Current
+	ok := s.setConfigWith(p, step, a, "autopilot", target, "session_lease_probe")
+	f := map[string]any{"configId": "autopilot", "from": from, "to": target, "ok": ok}
+	if v, isMap := s.rec.finding("setConfigOption." + step).(map[string]any); isMap {
+		f["outcome"] = v["outcome"]
+		if e, has := v["error"].(*rpcError); has && e != nil {
+			f["error"] = e
+			f["heldElsewhere"] = isHeldElsewhere(e)
+		}
+	}
+	return f
 }
 
 // shutdownProc 关闭 stdin 并记录 kiro-cli 的退出耗时。

@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -51,7 +52,9 @@ type turnState struct {
 	ended    atomic.Bool // prompt 的响应或错误已到达
 	finished bool        // 已退出主循环，不再调用钩子
 
-	firstAt         map[string]int64 // 各类消息第一次到达的时间（相对写出 prompt，毫秒）
+	firstAt         map[string]int64   // 各类消息第一次到达的时间（相对写出 prompt，毫秒）
+	lastAt          map[string]int64   // 各类消息最后一次到达的时间（相对写出 prompt，毫秒）
+	chunkTimes      map[string][]int64 // 回复与思考片段各自的到达时间，供进度事件合并参考
 	counts          map[string]int
 	firstUpdateType string
 	firstUpdateAt   time.Time
@@ -109,6 +112,10 @@ func (t *turnState) onInbound(n inbound) {
 	kind := asString(upd["sessionUpdate"])
 	label := updateLabel(upd)
 	t.mark(label, n.at)
+	t.lastAt[label] = t.ms(n.at)
+	if kind == "agent_message_chunk" || kind == "agent_thought_chunk" {
+		t.chunkTimes[kind] = append(t.chunkTimes[kind], t.ms(n.at))
+	}
 	if t.firstUpdateAt.IsZero() {
 		t.firstUpdateAt, t.firstUpdateType = n.at, label
 	}
@@ -341,7 +348,8 @@ func (s *scenario) insideProject(p string) bool {
 func (s *scenario) runTurn(ctx context.Context, p *proc, sess *sessionInfo, spec *turnSpec) *turnState {
 	t := &turnState{
 		s: s, p: p, sess: sess, spec: spec,
-		firstAt: map[string]int64{}, counts: map[string]int{}, afterCancel: map[string]int{},
+		firstAt: map[string]int64{}, lastAt: map[string]int64{}, chunkTimes: map[string][]int64{},
+		counts: map[string]int{}, afterCancel: map[string]int{},
 		toolCalls: map[string]map[string]any{}, toolSeq: map[string][]string{}, notes: spec.notes,
 	}
 	if t.notes == nil {
@@ -351,8 +359,8 @@ func (s *scenario) runTurn(ctx context.Context, p *proc, sess *sessionInfo, spec
 		t.outcome = "skipped"
 		return t
 	}
-	if s.promptsSent >= maxPrompts {
-		s.skip(spec.step, "session/prompt", fmt.Sprintf("已发送 %d 个 prompt，达到本轮上限", s.promptsSent))
+	if s.promptsSent >= s.promptLimit() {
+		s.skip(spec.step, "session/prompt", fmt.Sprintf("已发送 %d 个 prompt，达到本轮上限（%d）", s.promptsSent, s.promptLimit()))
 		t.outcome = "skipped"
 		return t
 	}
@@ -485,6 +493,8 @@ loop:
 		"resultMeta":         res["_meta"],
 		"firstUpdateType":    t.firstUpdateType,
 		"firstAtMs":          t.firstAt,
+		"lastAtMs":           t.lastAt,
+		"chunkStats":         map[string]any{"agent_message_chunk": chunkStats(t.chunkTimes["agent_message_chunk"]), "agent_thought_chunk": chunkStats(t.chunkTimes["agent_thought_chunk"])},
 		"counts":             t.counts,
 		"permissionRequests": t.permSeen,
 		"permissions":        t.perms,
@@ -523,6 +533,48 @@ loop:
 	s.rec.find("turn."+spec.name, f)
 	say("%s：prompt（%s）结束，outcome=%s stopReason=%s，耗时 %d ms，审批 %d 个", p.name, spec.name, ex.Outcome, t.stopReason, ex.ElapsedMs, t.permSeen)
 	return t
+}
+
+// chunkBurstGapMs 是把片段分成连续输出段的间隔：相邻片段相隔超过它就算新的一段（例如工具调用前后各一段）。
+const chunkBurstGapMs = 1000
+
+// chunkStats 汇总一类片段的到达时间（相对写出 prompt，毫秒，按到达顺序）：数量、首末时间与跨度、相邻间隔的
+// 分位数，以及按 chunkBurstGapMs 切分的连续输出段。供进度事件合并的取舍参考。
+func chunkStats(times []int64) map[string]any {
+	out := map[string]any{"count": len(times)}
+	if len(times) == 0 {
+		return out
+	}
+	first, last := times[0], times[len(times)-1]
+	out["firstMs"], out["lastMs"], out["spanMs"] = first, last, last-first
+	if len(times) < 2 {
+		return out
+	}
+	gaps := make([]int64, 0, len(times)-1)
+	for i := 1; i < len(times); i++ {
+		gaps = append(gaps, times[i]-times[i-1])
+	}
+	sorted := append([]int64(nil), gaps...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	pick := func(q float64) int64 { return sorted[int(q*float64(len(sorted)-1)+0.5)] }
+	out["gapMs"] = map[string]int64{"min": sorted[0], "p50": pick(0.5), "p90": pick(0.9), "max": sorted[len(sorted)-1]}
+	var bursts []map[string]int64
+	start, n := times[0], int64(1)
+	for i := 1; i <= len(times); i++ {
+		if i == len(times) || times[i]-times[i-1] > chunkBurstGapMs {
+			end := times[i-1]
+			if len(bursts) < 20 {
+				bursts = append(bursts, map[string]int64{"count": n, "fromMs": start, "toMs": end, "spanMs": end - start})
+			}
+			if i < len(times) {
+				start, n = times[i], 1
+			}
+			continue
+		}
+		n++
+	}
+	out["bursts"] = bursts
+	return out
 }
 
 func itemsBetween(items []inbound, from, to time.Time) []inbound {
@@ -696,9 +748,15 @@ func (s *scenario) turnApproval(ctx context.Context, p1, p2 *proc, a *sessionInf
 		notes: map[string]any{"autopilot": currentOf(a, "autopilot")},
 	}
 	allowed := false
+	steered := false
 	spec.onPermission = func(t *turnState, req inbound) {
 		if t.permSeen == 1 && s.alive(p2) && !s.leaseTurnDone {
 			t.notes["leaseDuringApproval"] = s.leaseDuringTurn(t, p2, "approval_pending")
+		}
+		// 第一个审批待处理时，持有会话的 p1 调用一次 _session/steer（整个探针只调用这一次）。
+		if t.permSeen == 1 && !steered && !t.ended.Load() {
+			steered = true
+			t.notes["steerDuringApproval"] = s.steerDuringTurn(t, "approval_pending")
 		}
 		switch {
 		case t.ended.Load():
@@ -828,6 +886,15 @@ func (s *scenario) leaseDuringTurn(t *turnState, p2 *proc, phase string) map[str
 	r["permissionRequestsInSecond"] = len(perms)
 	if len(perms) > 0 {
 		s.rec.add(&exchange{Step: p2.name + ".permission_requests_" + phase, Proc: p2.name, Kind: "background", Fixture: "session_load_during_turn", Outcome: "info", Inbound: raws(perms), Note: "另一个进程收到的入站审批（未回复）"})
+	}
+	if load.ex.Outcome == "ok" {
+		// 不持有会话的进程调用需要写入租约的方法：预期以 SessionHeldElsewhereError 拒绝，不影响 p1 的 Turn。
+		probe := s.leaseProbe(p2, p2.name+".session_steer_clear_"+phase, a.ID)
+		r["steerClearInSecond"] = probe
+		r["writeTakeover"] = probe["outcome"] == "ok"
+		if probe["outcome"] == "ok" {
+			say("警告：%s 在 Turn 进行中取得了会话的写入租约（第二个进程直接接管了会话）", p2.name)
+		}
 	}
 	r["historyAfterLoad"] = s.historyOnce(p2, p2.name+".session_history_"+phase, a.ID, 100, "kiro_session_history_with_turns")
 	cl := s.closeSession(p2, p2.name+".session_close_"+phase, a.ID)

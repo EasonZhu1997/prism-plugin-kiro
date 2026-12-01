@@ -206,6 +206,8 @@ var fixtureScenarios = map[string]string{
 	"session_prompt_reply":            "不用工具的最小 Turn（为带游标的历史读取与冲突测试准备）",
 	"session_prompt_held_elsewhere":   "会话被另一个 kiro-cli 进程持有时加载、重命名并发送 prompt",
 	"session_load_replay_limit":       "全新进程以 _meta.kiro.replayLimit 加载完成过 Turn 的会话，响应带 _meta.replayWindow",
+	"session_steer":                   "审批待处理时持有会话的进程调用一次 _session/steer（未公布时也调用，只为记录形状）",
+	"session_lease_probe":             "用需要写入租约的 _session/steer/clear 探测会话占用：非持有方被拒，持有方 session/close 之后可以取得占用；另含非持有方的 session/set_config_option",
 }
 
 // placeholderID 生成与真实 ID 同样格式的占位 ID：保留形如 sess_ 的前缀，其余写成 UUID 形状的编号。
@@ -429,6 +431,7 @@ type walkCtx struct {
 	method   string
 	inParams bool
 	update   string
+	steer    bool // 所在的 update 的 _meta.kiro.source 为 steer（经 _session/steer 投递、持久化为用户消息的引导消息）
 }
 
 func textPlaceholder(c walkCtx) string {
@@ -438,6 +441,9 @@ func textPlaceholder(c walkCtx) string {
 	case "agent_thought_chunk":
 		return "<占位：思考片段>"
 	case "user_message_chunk":
+		if c.steer {
+			return "<占位：引导消息>"
+		}
 		return "<占位：用户消息>"
 	case "tool_call", "tool_call_update":
 		return "<占位：工具输出>"
@@ -460,6 +466,7 @@ func (z *sanitizer) value(v any, c walkCtx) any {
 		cc := c
 		if u := asString(t["sessionUpdate"]); u != "" {
 			cc.update = u
+			cc.steer = asString(path(t, "_meta", "kiro", "source")) == "steer"
 		}
 		// 命令目录可能含用户自定义的提示与说明，只保留结构与简单的命令名。
 		if asString(t["sessionUpdate"]) == "available_commands_update" {
@@ -471,6 +478,9 @@ func (z *sanitizer) value(v any, c walkCtx) any {
 		out := make(map[string]any, len(t))
 		for k, child := range t {
 			switch {
+			case k == "text" && asString(t["type"]) == "text" && child == "":
+				// 空文本（例如引导消息的边界标记）原样保留：它不含正文，保留空值才能看出形状。
+				out[k] = ""
 			case k == "text" && asString(t["type"]) == "text" && isString(child):
 				out[k] = textPlaceholder(cc)
 			case (k == "oldText" || k == "newText") && isString(child):
@@ -494,6 +504,13 @@ func (z *sanitizer) value(v any, c walkCtx) any {
 				out[k] = "<占位：会话标题>"
 			case k == "message" && c.method == "_session/steer" && c.inParams && isString(child):
 				out[k] = "<占位：引导消息>"
+			case k == "content" && cc.update == "session_info_update" && isString(child):
+				// steering_queued 等 session_info_update 在 _meta.kiro.content 中带引导消息原文。
+				if strings.HasPrefix(asString(t["kind"]), "steering") {
+					out[k] = "<占位：引导消息>"
+				} else {
+					out[k] = "<占位：正文>"
+				}
 			case k == "nextCursor" && isString(child) && child != "":
 				out[k] = "<占位：分页游标>"
 			case k == "data" && isString(child) && (asString(t["type"]) == "image" || b64Re.MatchString(asString(child))):

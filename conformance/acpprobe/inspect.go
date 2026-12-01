@@ -321,6 +321,8 @@ type configOption struct {
 	Type     string   `json:"type,omitempty"`
 	Current  string   `json:"currentValue,omitempty"`
 	Values   []string `json:"values"`
+	// HasEffort 是选项 _meta.kiro.hasEffort 为 true 的取值（模型配置项中公布了推理强度的模型）。
+	HasEffort []string `json:"hasEffort,omitempty"`
 }
 
 // sessionInfo 是探针创建的会话及其最近一次公布的模式与配置项。
@@ -398,12 +400,31 @@ func parseConfigOptions(opts []any) map[string]*configOption {
 			continue
 		}
 		out[id] = &configOption{
-			ID:       id,
-			Name:     asString(m["name"]),
-			Category: asString(m["category"]),
-			Type:     asString(m["type"]),
-			Current:  scalarString(m["currentValue"]),
-			Values:   flattenOptionValues(asSlice(m["options"])),
+			ID:        id,
+			Name:      asString(m["name"]),
+			Category:  asString(m["category"]),
+			Type:      asString(m["type"]),
+			Current:   scalarString(m["currentValue"]),
+			Values:    flattenOptionValues(asSlice(m["options"])),
+			HasEffort: effortOptionValues(asSlice(m["options"])),
+		}
+	}
+	return out
+}
+
+// effortOptionValues 展开选项（含分组选项）中 _meta.kiro.hasEffort 为 true 的 value。
+func effortOptionValues(opts []any) []string {
+	var out []string
+	for _, o := range opts {
+		m := asMap(o)
+		if v, ok := m["value"]; ok {
+			if path(m, "_meta", "kiro", "hasEffort") == true {
+				out = append(out, scalarString(v))
+			}
+			continue
+		}
+		if sub := asSlice(m["options"]); sub != nil {
+			out = append(out, effortOptionValues(sub)...)
 		}
 	}
 	return out
@@ -482,14 +503,19 @@ func pickSpecMode(s *sessionInfo) string {
 	return firstOther(s.Modes, s.CurrentMode)
 }
 
-// altSelections 为会话 B 选出与会话 A 当前值不同的 modeId、modelId 与 effortLevel。
+// altSelections 为会话 B 选出与会话 A 当前值不同的 modeId、modelId 与 effortLevel。modelId 优先选公布了
+// 推理强度（hasEffort）的模型，这样会话 B 的 configOptions 才可能带 effortLevel，供会话 E 测试 _meta.kiro.effortLevel。
 func altSelections(a *sessionInfo) map[string]any {
 	m := map[string]any{}
 	if alt := firstOther(a.Modes, a.CurrentMode); alt != "" {
 		m["modeId"] = alt
 	}
 	if c := a.Config["model"]; c != nil {
-		if alt := firstOther(c.Values, c.Current); alt != "" {
+		alt := firstOther(c.HasEffort, c.Current)
+		if alt == "" {
+			alt = firstOther(c.Values, c.Current)
+		}
+		if alt != "" {
 			m["modelId"] = alt
 		}
 	}

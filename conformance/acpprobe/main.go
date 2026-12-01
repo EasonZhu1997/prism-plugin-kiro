@@ -3,16 +3,17 @@
 //
 // 用法：
 //
-//	go run ./conformance/acpprobe [-kiro <kiro-cli 路径>] [-out <输出目录>] [-no-prompt] [-prompts approval,cancel,image]
+//	go run ./conformance/acpprobe [-kiro <kiro-cli 路径>] [-out <输出目录>] [-no-prompt] [-prompts approval,cancel,image] [-max-prompts 3]
 //	go run ./conformance/acpprobe sanitize -in <探针输出目录> -fixtures conformance/fakeacp/testdata [-check docs/CONTRACT.md]
 //
 // 探针只用标准库，自带换行分隔的 JSON-RPC 2.0 循环，不依赖 internal/kiro，避免与插件实现犯同样的错。
 // 它只操作自己在系统临时目录新建的一次性项目里创建的会话，session/list 只读。整个探针至多发送
-// 3 个 prompt，都发往会话 A，内容固定且无害：
+// 3 个 prompt（-max-prompts 可以把上限再调低），都发往会话 A，内容固定且无害：
 //
 //   - approval：先把会话 A 的 autopilot 设为 off，再让 agent 在一次性项目目录执行 echo hello，
-//     触发 session/request_permission；审批待处理期间第二个进程加载同一会话、关闭并退出，之后以
-//     一次性允许回复，等待 Turn 结束。
+//     触发 session/request_permission；审批待处理期间第二个进程加载同一会话、以 _session/steer/clear
+//     探测会话占用、关闭并退出，持有会话的进程再调用一次 _session/steer（短文本），之后以一次性允许回复，
+//     等待 Turn 结束。
 //   - cancel：要求输出长文本，收到首个 agent_message_chunk 后发送 session/cancel。
 //   - image：附带探针生成的 8x8 纯红 PNG，问图片的颜色（前两个 prompt 都正常结束时才发送）。
 //   - reply（需在 -prompts 中显式指定）：不用工具的最小 prompt，为带 beforeMessageId 游标的历史
@@ -20,9 +21,10 @@
 //   - conflict（需显式指定）：会话 A 被 p1 持有时，p2 加载 A 并发 prompt，预期以
 //     SessionHeldElsewhereError 被拒绝；万一被接受，收到首条输出就发送 session/cancel。
 //
-// 不发 prompt 的步骤包括：会话 B 的 _meta.kiro 选择与模型切换、完成 Turn 后的历史与分页、重命名、
-// 模式切换、空闲会话的占用与 session/close、在全新进程中不加载会话就读取历史、重命名与删除，
-// 以及重新加载时的回放。结束时删除探针创建的全部会话与一次性项目目录，并确认探针启动的 kiro-cli
+// 不发 prompt 的步骤包括：会话 B 的 _meta.kiro 选择与模型切换、会话 E 的 _meta.kiro.effortLevel（B 的模型
+// 公布了推理强度时）、完成 Turn 后的历史与分页、重命名、模式切换、空闲会话的占用与 session/close（用需要
+// 写入租约的 _session/steer/clear 判断占用归属，不产生 Turn）、在全新进程中不加载会话就读取历史、重命名
+// 与删除，以及重新加载时的回放。结束时删除探针创建的全部会话与一次性项目目录，并确认探针启动的 kiro-cli
 // 进程及其子孙进程都已退出。
 //
 // 原始协议帧、stderr 与结构化记录写入仓库之外的输出目录；sanitize 子命令把这些记录脱敏后写成夹具，
@@ -63,11 +65,12 @@ const (
 )
 
 type config struct {
-	kiroPath string
-	outDir   string
-	noPrompt bool
-	prompts  map[string]bool
-	deadline time.Duration
+	kiroPath   string
+	outDir     string
+	noPrompt   bool
+	prompts    map[string]bool
+	maxPrompts int // 本次授权的 prompt 上限，不超过 maxPrompts
+	deadline   time.Duration
 }
 
 // parsePrompts 解析 -prompts 参数（逗号分隔的 approval、cancel、image）。
@@ -99,9 +102,14 @@ func runProbe(args []string) int {
 	fs.StringVar(&cfg.kiroPath, "kiro", "", "kiro-cli 可执行文件路径；留空时依次查找 PRISM_KIRO_CLI、PATH 与平台默认位置")
 	fs.StringVar(&cfg.outDir, "out", "", "原始帧与日志的输出目录，必须在仓库之外；默认为系统临时目录下的 prism-kiro-delivery/acpprobe-<时间戳>")
 	fs.BoolVar(&cfg.noPrompt, "no-prompt", false, "不发送 prompt，只探测其余方法（用于演练）")
-	promptList := fs.String("prompts", strings.Join(defaultPrompts, ","), "要发送的 prompt 场景，逗号分隔，可选 "+strings.Join(promptNames, "、")+"；整个探针至多发送 3 个 prompt")
+	promptList := fs.String("prompts", strings.Join(defaultPrompts, ","), "要发送的 prompt 场景，逗号分隔，可选 "+strings.Join(promptNames, "、")+"；整个探针至多发送 -max-prompts 个 prompt")
+	fs.IntVar(&cfg.maxPrompts, "max-prompts", maxPrompts, fmt.Sprintf("整个探针至多发送的 prompt 数（1 到 %d），按本次授权的额度设置；超出的场景会被跳过", maxPrompts))
 	fs.DurationVar(&cfg.deadline, "deadline", 30*time.Minute, "探针的最长运行时间，到期后结束全部 kiro-cli 进程并清理")
 	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if cfg.maxPrompts < 1 || cfg.maxPrompts > maxPrompts {
+		say("错误：-max-prompts 必须在 1 到 %d 之间", maxPrompts)
 		return exitUsage
 	}
 	prompts, err := parsePrompts(*promptList)
@@ -110,6 +118,9 @@ func runProbe(args []string) int {
 		return exitUsage
 	}
 	cfg.prompts = prompts
+	if !cfg.noPrompt && len(prompts) > cfg.maxPrompts {
+		say("注意：选择了 %d 个 prompt 场景，超过 -max-prompts（%d）的场景会被跳过", len(prompts), cfg.maxPrompts)
+	}
 
 	kiroPath, err := resolveKiro(cfg.kiroPath)
 	if err != nil {
@@ -139,6 +150,8 @@ func runProbe(args []string) int {
 	}
 	defer rec.close()
 	say("输出目录：%s", tildeHome(cfg.outDir))
+
+	rec.find("probe.config", map[string]any{"noPrompt": cfg.noPrompt, "prompts": sortedKeys(cfg.prompts), "maxPrompts": cfg.maxPrompts})
 
 	// 记录 CLI 版本与自动升级 V2 agent 配置的设置（只读查询，不修改设置）。
 	rec.find("kiro.version", runQuick(kiroPath, "--version"))
@@ -184,6 +197,7 @@ func runProbe(args []string) int {
 	defer cleanupCancel()
 	s.cleanup(cleanupCtx)
 
+	rec.find("probe.promptsSent", s.promptsSent)
 	if err := rec.writeOutputs(s.privateMarkers()); err != nil {
 		say("错误：写出探针记录失败：%v", err)
 		return exitFailed
