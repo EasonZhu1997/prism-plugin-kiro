@@ -255,7 +255,8 @@ func (a *Adapter) handleCatalogChanged(c kiro.CatalogChange) {
 // 因此可以直接传入可能为 nil 的 a.detailSnapshot(id)）。编码后接近 2 MiB 时依次省略 detail_snapshot、attachments、text
 // 与 tool，仍然过大时只保留 session_id、native_session、run_id、approval_request_id 与 session_hint，并记录中文日志。
 // 只读内存，可以在钩子中调用。
-// 调用方：本文件、approval.go（22.1）、control.go 的 rename 与 delete（26.2）、subscribe.go 的轮询（19.2）。
+// 调用方：本文件、approval.go（22.1）、control.go 的切换、rename 与 delete（26.2）、subscribe.go 的轮询（19.2）、send.go 的
+// 详情刷新（20.2）。
 func (a *Adapter) sessionEvent(sessionID, eventType, status, summary string, extra map[string]any) pluginbridge.PluginEvent {
 	payload := make(map[string]any, len(extra)+2)
 	payload[payloadSessionID] = sessionID
@@ -279,7 +280,8 @@ func (a *Adapter) sessionEvent(sessionID, eventType, status, summary string, ext
 
 // nativeSessionPayload 返回 payload 中的 native_session：plugin_id、native_session_id、native_thread_id 与 cwd（取
 // a.cachedSession，没有记录时为空串）。
-// 调用方：sessionEvent（本文件）；其他需要单独构造 native_session 的地方。
+// 调用方：sessionEvent（本文件）；单独构造 native_session（cwd 改取已删除会话的记录）的 subscribe.go 轮询的 session.deleted
+// （19.2）与 control.go 的 delete（26.2）。
 func (a *Adapter) nativeSessionPayload(sessionID string) map[string]any {
 	cwd := ""
 	if rec, ok := a.cachedSession(sessionID); ok {

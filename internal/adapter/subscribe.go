@@ -227,7 +227,7 @@ func (a *Adapter) Subscribe(ctx context.Context, session pluginbridge.NativeSess
 // 从不阻塞：只把事件追加到各订阅的有界队列，积压时按文件开头的规则丢弃并记录中文日志。推送之前先推出该会话待推送的回复进度
 // 事件（设计决定 D15）；ev 是终态事件（run.*）时，推送之后结束该 Turn 的合并。带 session_hint 的事件与 session.deleted 同时
 // 告诉轮询 Hub 的会话目录已是最新（见文件开头）。SessionHooks 的处理函数在会话的分发 goroutine 中调用它。
-// 调用方：events.go（19.1）、approval.go（22.1）、control.go 的 rename 与 delete（26.2）、send.go 的详情刷新（20.2）。
+// 调用方：events.go（19.1）、approval.go（22.1）、control.go 的切换、rename 与 delete（26.2）、send.go 的详情刷新（20.2）。
 func (a *Adapter) publishSessionEvent(sessionID string, ev pluginbridge.PluginEvent) {
 	st := a.subs
 	st.mu.Lock()

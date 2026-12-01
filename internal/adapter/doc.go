@@ -53,26 +53,26 @@
 // “函数（定义文件，实现任务）：调用方”。
 //
 //	refreshSessionList(ctx) ([]kiro.SessionSummary, error)             （sessions.go，18.1）：sessions.go、subscribe.go 轮询（19.2）
-//	cachedSession(id) (kiro.SessionSummary, bool)                       （sessions.go，18.1）：events.go（19.1）、detail.go（26.1）、control.go（26.2）
-//	sessionRecord(ctx, id) (kiro.SessionSummary, bool, error)          （sessions.go，18.1）：send.go、body.go（20.2）、control.go（26.2）
+//	cachedSession(id) (kiro.SessionSummary, bool)                       （sessions.go，18.1）：events.go（19.1）、detail.go（26.1）、draft.go（24.1）
+//	sessionRecord(ctx, id) (kiro.SessionSummary, bool, error)          （sessions.go，18.1）：send.go、body.go（20.2）、draft.go（24.1）、control.go（26.2）
 //	rememberSession(rec)                                                （sessions.go，18.1）：draft.go（24.1）、control.go rename（26.2）
 //	forgetSession(id)                                                   （sessions.go，18.1）：control.go delete（26.2）
 //	nativeSessionOf(rec) pluginbridge.NativeSession                     （sessions.go，18.1）：sessions.go、draft.go（24.1）
 //	selectConversation(ctx, req)                                        （sessions.go，18.1）：control.go 的分发
-//	sessionEvent(id, type, status, summary, extra) PluginEvent          （events.go，19.1）：events.go、approval.go（22.1）、control.go（26.2）、subscribe.go（19.2）
-//	nativeSessionPayload(id) map[string]any                             （events.go，19.1）：sessionEvent
+//	sessionEvent(id, type, status, summary, extra) PluginEvent          （events.go，19.1）：events.go、approval.go（22.1）、control.go（26.2）、subscribe.go（19.2）、send.go（20.2）
+//	nativeSessionPayload(id) map[string]any                             （events.go，19.1）：sessionEvent、subscribe.go 轮询的 session.deleted（19.2）、control.go delete（26.2）
 //	sessionHint(rec, change) map[string]any                             （events.go，19.1）：events.go、subscribe.go（19.2）
 //	sessionHintNow(rec, change) map[string]any                          （events.go，D13）：subscribe.go（19.2）、control.go（26.2）
 //	sessionsHintMetadata(rec, pluginTurn, pluginApproval) map[string]string （sessions.go，D13）：sessions.go、events.go（19.1）
 //	hintMetadata(rec, endedRunID) map[string]string                     （sessions.go，D13）：events.go（19.1）
 //	terminalEvent(rec kiro.TurnRecord) PluginEvent                      （events.go，19.1）：events.go、wait.go（21.1）
-//	publishSessionEvent(id, ev)                                         （subscribe.go，19.2）：events.go（19.1）、approval.go（22.1）、control.go（26.2）
+//	publishSessionEvent(id, ev)                                         （subscribe.go，19.2）：events.go（19.1）、approval.go（22.1）、control.go（26.2）、send.go（20.2）
 //	publishReplyProgress(id, runID, ev)                                 （subscribe.go，D15）：events.go（19.1）
 //	closeSubscriptions()                                                （subscribe.go，19.2）：probe.go Close（17.2）
 //	promptAndAwaitAck(ctx, id, cwd, prompt) (SendReceipt, *kiro.Turn, error) （send.go，20.2）：send.go、draft.go（24.1）
 //	readSessionBody(ctx, id, enough) (sessionBody, error)               （body.go，20.2）：send.go VerifyVisibility、history.go（25.1）
 //	closeHistoryStreams()                                               （history.go，25.1）：probe.go Close（17.2）
-//	detailSnapshot(id) map[string]any                                   （detail.go，26.1）：detail.go、events.go（19.1）、approval.go（22.1）、control.go（26.2）
+//	detailSnapshot(id) map[string]any                                   （detail.go，26.1）：detail.go、events.go（19.1）、approval.go（22.1）、control.go（26.2）、send.go（20.2）、subscribe.go 轮询（D14）
 //	detailSnapshotAfterTurn(rec, liveTitle) map[string]any              （detail.go，D14）：events.go 的终态事件（19.1）
 //	approvalView(ap kiro.Approval) map[string]any                       （detail.go，26.1）：detail.go、approval.go（22.1）
 //	catalogControls(cat, sel controlSelection) (fields, actions)        （detail.go，26.1）：detail.go、draft.go（24.1）

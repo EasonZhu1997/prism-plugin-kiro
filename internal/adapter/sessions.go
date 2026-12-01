@@ -332,7 +332,7 @@ func (a *Adapter) refreshSessionList(ctx context.Context) ([]kiro.SessionSummary
 
 // cachedSession 返回缓存中的会话记录（最近一次写入缓存的 session/list 结果，加上之后 rememberSession 与 forgetSession
 // 的变化），不发任何 ACP 请求，只短暂持有本组的锁，可以在钩子中调用；没有记录时 ok 为 false。记录可能含 remote 会话。
-// 调用方：events.go 的 native_session 与 session_hint（19.1）、detail.go 的 title 与 cwd（26.1）、control.go 的 rename（26.2）。
+// 调用方：events.go 的 native_session 与 session_hint（19.1）、detail.go 的 title 与 cwd（26.1）、draft.go 的新建会话结果（24.1）。
 func (a *Adapter) cachedSession(sessionID string) (rec kiro.SessionSummary, ok bool) {
 	return a.sessions.get(sessionID)
 }
@@ -341,7 +341,8 @@ func (a *Adapter) cachedSession(sessionID string) (rec kiro.SessionSummary, ok b
 // 列表中（或已被 forgetSession 移除、且之后的列表中也没有）时 found 为 false、err 为 nil，调用方按需返回
 // errSessionNotFound；sessionID 为空时 found 为 false，不发请求。err 只表示 session/list 失败（已经 mapError，是中文
 // 原因）。加载会话所需的 cwd 必须取自这里（需求 9.3）。记录可能是 remote 会话（rec.Source），调用方需要时自行判断。
-// 调用方：send.go 的 Send（20.2）、body.go 的 readSessionBody（20.2）、control.go 的切换动作（26.2）。
+// 调用方：send.go 的 Send（20.2）、body.go 的 readSessionBody（20.2）、draft.go 重新加载已建好的会话（24.1）、control.go 的
+// 切换、重命名与删除（26.2）。
 func (a *Adapter) sessionRecord(ctx context.Context, sessionID string) (rec kiro.SessionSummary, found bool, err error) {
 	if sessionID == "" {
 		return kiro.SessionSummary{}, false, nil
