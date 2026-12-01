@@ -5,7 +5,8 @@
 //
 // 它只服务于 conformance/driver 的测试，不是插件实现：只覆盖驱动走到的路径，不做错误恢复、重启与并发控制。
 // 只刷新目录条目或详情的事件（目录变化、重命名）按设计决定 D13 推送：没有已受理的 Turn 时为 session.info，Turn 进行中为
-// 带 run_id 与当前回复 text 的 session.updated。环境变量 STUB_FAULT 让它故意偏离设计，用来验证驱动能发现问题：
+// 带 run_id 与当前回复 text 的 session.updated；回复片段的进度事件按设计决定 D15 合并推送（coalesce.go）。环境变量
+// STUB_FAULT 让它故意偏离设计，用来验证驱动能发现问题：
 //
 //	drop_terminal_event   Turn 结束时不向订阅推送终态事件（waitForRun 照常返回）
 //	keep_session_open     Turn 结束后不关闭会话
@@ -62,6 +63,7 @@ type adapter struct {
 	catalog   *catalog
 	drafts    map[string]*draft
 	subs      map[string]map[chan pluginbridge.PluginEvent]bool
+	replies   map[string]*replyState // 回复进度的合并状态（设计决定 D15，coalesce.go）
 	runs      map[string]*run
 	lastRun   map[string]string
 	approvals map[string]*approval
@@ -72,8 +74,8 @@ type adapter struct {
 func newAdapter(fault string) *adapter {
 	return &adapter{
 		fault: fault, sessions: map[string]*sess{}, locks: map[string]*sync.Mutex{}, drafts: map[string]*draft{},
-		subs: map[string]map[chan pluginbridge.PluginEvent]bool{}, runs: map[string]*run{}, lastRun: map[string]string{},
-		approvals: map[string]*approval{},
+		subs: map[string]map[chan pluginbridge.PluginEvent]bool{}, replies: map[string]*replyState{}, runs: map[string]*run{},
+		lastRun: map[string]string{}, approvals: map[string]*approval{},
 	}
 }
 
@@ -233,7 +235,8 @@ func (a *adapter) call(ctx context.Context, method string, params any) (json.Raw
 	return conn.call(ctx, method, params)
 }
 
-// push 把事件投递给会话的全部订阅（不阻塞）。
+// push 把事件投递给会话的全部订阅（不阻塞）：先推出该会话待推送的回复进度事件，终态事件之后结束合并（设计决定 D15，
+// coalesce.go）。回复片段的进度事件经 pushReply 推送。
 func (a *adapter) push(sid string, ev pluginbridge.PluginEvent) {
 	if ev.CreatedAt.IsZero() {
 		ev.CreatedAt = time.Now().UTC()
@@ -243,6 +246,16 @@ func (a *adapter) push(sid string, ev pluginbridge.PluginEvent) {
 	if ev.ID == "" {
 		ev.ID = a.newIDLocked("event")
 	}
+	a.flushReplyLocked(sid)
+	a.deliverLocked(sid, ev)
+	switch ev.Type {
+	case "run.completed", "run.interrupted", "run.failed":
+		a.endReplyLocked(sid)
+	}
+}
+
+// deliverLocked 把事件交给会话的全部订阅（不阻塞）；调用方必须持有 a.mu。
+func (a *adapter) deliverLocked(sid string, ev pluginbridge.PluginEvent) {
 	for ch := range a.subs[sid] {
 		select {
 		case ch <- ev:

@@ -181,16 +181,19 @@ func TestSubscribeLiveEventsIsolated(t *testing.T) {
 	}
 }
 
-// 覆盖：需求 13.1、6.7（publishSessionEvent 不阻塞：同一会话的一个订阅一直不读取时，另一个订阅照常收到全部事件，Turn 照常
-// 结束；不读取的订阅积压到上限后丢弃最旧的进度事件并记录中文日志，终态事件保留在末尾，积压消除时记录丢弃的总数）
+// 覆盖：需求 13.1、13.2、6.7（publishSessionEvent 不阻塞：同一会话的一个订阅一直不读取时，另一个订阅照常收到全部事件，Turn
+// 照常结束；不读取的订阅积压到上限后丢弃最旧的进度事件并记录中文日志，终态事件保留在末尾，积压消除时记录丢弃的总数）。回复
+// 片段按设计决定 D15 合并，积压来自逐条推送的工具步骤：每个工具调用有 4 个事件（tool_call 与 3 个 tool_call_update）。
 func TestSubscribeSlowConsumer(t *testing.T) {
 	const sess = "sess_subscribe-slow"
-	const chunks = 300
+	const chunks, tools = 300, 100
 	sc := harnessSessionScenario(sess)
-	// 片段之间留 1 毫秒，正常读取的订阅因此总能跟上，不会因调度延迟而丢弃事件。
-	sc.Prompt.Default = &fakeacp.TurnSpec{Steps: []fakeacp.Step{
-		{Type: fakeacp.StepMessage, Text: strings.Repeat("很长的回复", chunks/5+1), Chunks: chunks, ChunkDelayMs: 1},
-	}}
+	// 片段与工具调用之间留 1 毫秒，正常读取的订阅因此总能跟上，不会因调度延迟而丢弃事件。
+	steps := []fakeacp.Step{{Type: fakeacp.StepMessage, Text: strings.Repeat("很长的回复", chunks/5+1), Chunks: chunks, ChunkDelayMs: 1}}
+	for i := range tools {
+		steps = append(steps, fakeacp.Step{Type: fakeacp.StepTool, Title: fmt.Sprintf("积压的工具调用 %d", i+1), DelayMs: 1})
+	}
+	sc.Prompt.Default = &fakeacp.TurnSpec{Steps: steps}
 	h := harnessNew(t, sc)
 	fast := h.subscribe(h.native(sess))
 	ctx, cancel := context.WithCancel(h.ctx)
@@ -207,8 +210,17 @@ func TestSubscribeSlowConsumer(t *testing.T) {
 		t.Errorf("正常读取的订阅收到的终态事件应与 terminalEvent 相同：\n%+v\n%+v", term, want)
 	}
 	fastEvents := fast.snapshot()
-	if len(fastEvents) <= chunks {
-		t.Fatalf("正常读取的订阅应收到每个回复片段的事件（至少 %d 个），实际 %d 个", chunks+1, len(fastEvents))
+	toolEvents := 0
+	for _, ev := range fastEvents {
+		if subscribeTestToolTitle(ev) != "" {
+			toolEvents++
+		}
+	}
+	if toolEvents != 4*tools {
+		t.Fatalf("正常读取的订阅应收到每个工具步骤的事件（%d 个），实际 %d 个", 4*tools, toolEvents)
+	}
+	if len(fastEvents) <= subscribeQueueLimit+1 {
+		t.Fatalf("前提：事件总数（%d 个）应超过积压上限，不读取的订阅才会丢弃事件", len(fastEvents))
 	}
 
 	var slowEvents []pluginbridge.PluginEvent
@@ -253,8 +265,8 @@ func TestSubscribeSlowConsumer(t *testing.T) {
 		return strings.Contains(lines, string(subscribeMsgDropping)) && strings.Contains(lines, string(subscribeMsgDrained))
 	})
 	for _, line := range h.logLines() {
-		if strings.Contains(line, "很长的回复") {
-			t.Errorf("日志不应包含回复正文：%s", line)
+		if strings.Contains(line, "很长的回复") || strings.Contains(line, "积压的工具调用") {
+			t.Errorf("日志不应包含回复正文与工具标题：%s", line)
 		}
 	}
 }

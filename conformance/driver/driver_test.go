@@ -189,10 +189,14 @@ func TestEmbeddedScenario(t *testing.T) {
 	if spec := d.spec(sessHistory); len(spec.Turns) <= 20 {
 		t.Errorf("历史会话应有超过 20 个 Turn，才能验证 N 的上限与翻页，实际 %d 个", len(spec.Turns))
 	}
-	for _, tag := range []string{tagDraftA, tagDraftB, tagApproval, tagLong} {
+	for _, tag := range []string{tagDraftA, tagDraftB, tagApproval, tagLong, tagBurst} {
 		if d.ruleReply(tag) == "" && tag != tagLong {
 			t.Errorf("标签 %s 的规则应有回复", tag)
 		}
+	}
+	// 突发的 Turn：300 个片段，每个片段一个字符，回复不超过 600 个字符，终态之前的最后一条回复进度应恰为完整回复（D15）。
+	if n, reply := d.ruleChunks(tagBurst), d.ruleReply(tagBurst); n != 300 || len([]rune(reply)) != n {
+		t.Errorf("标签 %s 的规则应有 300 个单字符片段，实际 %d 个片段、%d 个字符", tagBurst, n, len([]rune(reply)))
 	}
 	if levels := d.effortLevels(modelDefault); len(levels) == 0 || len(d.effortLevels(modelOther)) == 0 {
 		t.Errorf("默认模型与切换目标都应公布 effortLevel，实际 %v", levels)

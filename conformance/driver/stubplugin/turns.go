@@ -342,13 +342,14 @@ func (a *adapter) onNotify(method string, params json.RawMessage) {
 	}
 	r := s.run
 	var events []pluginbridge.PluginEvent
-	progress := func(extra map[string]any) {
+	var reply *pluginbridge.PluginEvent // 回复片段的进度事件，经 pushReply 合并推送（设计决定 D15）
+	progress := func(extra map[string]any) pluginbridge.PluginEvent {
 		payload := a.basePayloadLocked(s)
 		payload["run_id"] = r.id
 		for k, v := range extra {
 			payload[k] = v
 		}
-		events = append(events, pluginbridge.PluginEvent{Type: "session.updated", Status: "running", Summary: clipRunes(r.reply.String(), 600), Payload: payload})
+		return pluginbridge.PluginEvent{Type: "session.updated", Status: "running", Summary: clipRunes(r.reply.String(), 600), Payload: payload}
 	}
 	switch u.SessionUpdate {
 	case "config_option_update":
@@ -363,7 +364,8 @@ func (a *adapter) onNotify(method string, params json.RawMessage) {
 			r.ack()
 			_, text, _ := contentText(u.Content)
 			r.reply.WriteString(text)
-			progress(nil)
+			ev := progress(nil)
+			reply = &ev
 		}
 	case "agent_thought_chunk":
 		if r != nil {
@@ -379,7 +381,7 @@ func (a *adapter) onNotify(method string, params json.RawMessage) {
 			if u.Status == "completed" || u.Status == "failed" {
 				status = u.Status
 			}
-			progress(map[string]any{"tool_call_id": u.ToolCallID, "tool_title": s.toolTitles[u.ToolCallID], "tool_kind": u.Kind, "step_status": status})
+			events = append(events, progress(map[string]any{"tool_call_id": u.ToolCallID, "tool_title": s.toolTitles[u.ToolCallID], "tool_kind": u.Kind, "step_status": status}))
 		}
 	case "session_info_update":
 		switch u.Meta.Kiro.Kind {
@@ -396,6 +398,9 @@ func (a *adapter) onNotify(method string, params json.RawMessage) {
 	a.mu.Unlock()
 	for _, ev := range events {
 		a.push(p.SessionID, ev)
+	}
+	if reply != nil {
+		a.pushReply(p.SessionID, *reply)
 	}
 }
 

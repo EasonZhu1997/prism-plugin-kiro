@@ -12,9 +12,25 @@ package adapter
 // 丢掉它详情就停在旧值，设计决定 D13），队列里只剩这类事件时才丢弃其中最旧的一条。每次积压只在开始丢弃时记录一条中文
 // 日志，积压消除时再记录丢弃的总数。
 //
+// 合并（设计决定 D15）。回复片段（agent_message_chunk）很碎：实测一轮 1091 个字符的回复在 1.1 秒内有约 587 个片段，逐个推送
+// 时 Hub 0.1.24 对每个事件都写库，并在 Panel 发起的运行中把它转成一条对话事件与一条任务事件发往云端（router.go 的
+// handleNativeEvent），Panel 因此比实际进度晚约 7 秒才渲染完。Hub 用每个事件的 payload.text 整条替换同一条助手消息
+// （conversation_events.go 的 buildConversationEventEnvelope），不依赖逐片段的事件。回复片段的 session.updated 因此经
+// publishReplyProgress 按会话合并，与其他事件在 subscribeState.mu 下排队：
+//   - 静默之后的第一条立即推送，同时开始 subscribeProgressWindow（200 毫秒，在 a.clock 上计时）的窗口；窗口内到达的只保留
+//     最新的一条，窗口结束时可见内容（type、status、summary 与 payload，忽略 ID 与 CreatedAt）与上次推送的不同才推送，并开始
+//     下一个窗口，相同就丢弃（例如回复超过 600 个字符、摘要不再变化之后）并回到静默。回复的变化因此最晚在 200 毫秒后推出。
+//   - 同一会话的其他事件（run.started、工具步骤、目录变化与刷新、approval.*、run.*、session.info 与 session.deleted）推送
+//     之前，先推出待推送的这一条（可见内容与上次推送的相同时丢弃），顺序与片段到达的顺序一致；工具步骤与其他事件不合并。
+//   - 终态事件（run.*）之后停止窗口，该 Turn 的回复进度一律丢弃。
+//   - 会话的最后一个订阅结束（没有订阅时也不保留）或 adapter.close 时，丢弃待推送的事件并停止窗口，之后不再推送。
+//
+// 计时器的回调在新的 goroutine 中执行，取得 mu 之后按会话的合并状态与窗口代数判断是否已经过期（终态、退订、新的 Turn 或
+// adapter.close 都会让它失效）。Live 历史流的 turn 事件另由 history.go 按流节流（historyLiveInterval），不经过这里。
+//
 // 退订。bridgeserver 在 unsubscribe、stdout 不可写或服务端关闭时取消订阅的 context：转发 goroutine 随即移除订阅并关闭
-// channel，之后不再推送（需求 13.8）。closeSubscriptions（adapter.close）结束全部订阅并停止轮询；之后 Subscribe 返回错误，
-// publishSessionEvent 直接丢弃事件（Close 期间结束的 Turn 仍会调用它）。
+// channel，之后不再推送（需求 13.8）。closeSubscriptions（adapter.close）结束全部订阅、停止轮询并丢弃待推送的回复进度；之后
+// Subscribe 返回错误，publishSessionEvent 与 publishReplyProgress 直接丢弃事件（Close 期间结束的 Turn 仍会调用它们）。
 //
 // 轮询（需求 9.5、13.6、13.7、13.9）。全部订阅共用一个轮询 goroutine，同一时刻至多一次 refreshSessionList（session/list，
 // 不加载会话），一次读取覆盖全部被订阅的会话。有新会话被订阅时立即读一次作为基线，之后每隔 a.pollInterval（默认 25 秒，
@@ -37,6 +53,7 @@ package adapter
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -50,6 +67,9 @@ import (
 const (
 	// subscribeQueueLimit 是每个订阅最多积压的事件数（不含转发 goroutine 正在交出的一条）。
 	subscribeQueueLimit = 256
+	// subscribeProgressWindow 是回复进度合并的窗口（设计决定 D15，见文件开头）：同一会话每个窗口至多推送一条回复进度事件，
+	// 回复的变化最晚在窗口结束时推出，远小于需求 13.1 的 1 秒。
+	subscribeProgressWindow = 200 * time.Millisecond
 	// subscribeWhat 是订阅失败时错误消息中的操作名。
 	subscribeWhat = "订阅 Kiro 会话"
 )
@@ -67,15 +87,17 @@ const (
 	subscribeMsgDrained  redact.Message = "订阅的事件积压已消除"
 )
 
-// subscribeState 是订阅组的状态：按会话 ID 的订阅表、被订阅会话的轮询状态与轮询 goroutine 的控制。mu 只短暂持有，持有期间
-// 只读写本组状态、把事件追加到订阅的队列，不调用其他组的函数，也不写日志。
+// subscribeState 是订阅组的状态：按会话 ID 的订阅表、回复进度的合并状态、被订阅会话的轮询状态与轮询 goroutine 的控制。mu
+// 只短暂持有，持有期间只读写本组状态、把事件追加到订阅的队列、建立或停止合并窗口的计时器（a.clock 的方法不回调本组），不调用
+// 其他组的函数，也不写日志。
 type subscribeState struct {
 	mu     sync.Mutex
 	closed bool
 	done   chan struct{} // closeSubscriptions 时关闭
 
-	subs    map[string]map[*subscribeSub]struct{} // 按会话 ID
-	watches map[string]*subscribeWatch            // 被订阅会话的轮询状态，按会话 ID；会话的最后一个订阅结束时移除
+	subs     map[string]map[*subscribeSub]struct{} // 按会话 ID
+	progress map[string]*subscribeProgress         // 回复进度的合并状态（设计决定 D15），按会话 ID；只为有订阅的会话保留
+	watches  map[string]*subscribeWatch            // 被订阅会话的轮询状态，按会话 ID；会话的最后一个订阅结束时移除
 
 	// hintSeq 是其他组推送目录提示（带 session_hint 的事件或 session.deleted）的次数，用来判断提示与 session/list 读取的先后。
 	hintSeq uint64
@@ -90,11 +112,40 @@ type subscribeState struct {
 
 func newSubscribeState() *subscribeState {
 	return &subscribeState{
-		done:    make(chan struct{}),
-		subs:    map[string]map[*subscribeSub]struct{}{},
-		watches: map[string]*subscribeWatch{},
-		wake:    make(chan struct{}, 1),
+		done:     make(chan struct{}),
+		subs:     map[string]map[*subscribeSub]struct{}{},
+		progress: map[string]*subscribeProgress{},
+		watches:  map[string]*subscribeWatch{},
+		wake:     make(chan struct{}, 1),
 	}
+}
+
+// subscribeProgress 是一个会话的回复进度合并状态（设计决定 D15，见文件开头），由 subscribeState.mu 保护。
+type subscribeProgress struct {
+	// runID 是正在合并的插件 Turn；ended 表示它的终态事件已经推送，之后它的回复进度事件一律丢弃。
+	runID string
+	ended bool
+	// pending 是窗口内最新、尚未推送的回复进度事件；sent 是最近一次推送的回复进度事件，用来比较可见内容。
+	pending *pluginbridge.PluginEvent
+	sent    *pluginbridge.PluginEvent
+	// timer 是窗口的计时器（在 a.clock 上计时），为 nil 表示静默；gen 是窗口的代数，过期的回调据此放弃。
+	timer kiro.Timer
+	gen   uint64
+}
+
+// sameAsSent 报告 ev 的可见内容是否与最近一次推送的回复进度事件相同。
+func (p *subscribeProgress) sameAsSent(ev pluginbridge.PluginEvent) bool {
+	return p.sent != nil && subscribeSameContent(*p.sent, ev)
+}
+
+// stop 结束当前窗口：停止计时器、丢弃待推送的事件，并让已经触发、尚未执行的回调失效。
+func (p *subscribeProgress) stop() {
+	if p.timer != nil {
+		p.timer.Stop()
+		p.timer = nil
+	}
+	p.pending = nil
+	p.gen++
 }
 
 // subscribeWatch 是一个被订阅会话的轮询状态，由 subscribeState.mu 保护。
@@ -173,9 +224,10 @@ func (a *Adapter) Subscribe(ctx context.Context, session pluginbridge.NativeSess
 // ---- 跨组函数 ----
 
 // publishSessionEvent 把 ev 原样推送给 sessionID 的每个订阅（需求 6.7、13.1、13.10）；没有订阅或 adapter.close 之后丢弃。
-// 从不阻塞：只把事件追加到各订阅的有界队列，积压时按文件开头的规则丢弃并记录中文日志。带 session_hint 的事件与
-// session.deleted 同时告诉轮询 Hub 的会话目录已是最新（见文件开头）。SessionHooks 的处理函数在会话的分发 goroutine 中调用它。
-// 调用方：events.go（19.1）、approval.go（22.1）、control.go 的 rename 与 delete（26.2）。
+// 从不阻塞：只把事件追加到各订阅的有界队列，积压时按文件开头的规则丢弃并记录中文日志。推送之前先推出该会话待推送的回复进度
+// 事件（设计决定 D15）；ev 是终态事件（run.*）时，推送之后结束该 Turn 的合并。带 session_hint 的事件与 session.deleted 同时
+// 告诉轮询 Hub 的会话目录已是最新（见文件开头）。SessionHooks 的处理函数在会话的分发 goroutine 中调用它。
+// 调用方：events.go（19.1）、approval.go（22.1）、control.go 的 rename 与 delete（26.2）、send.go 的详情刷新（20.2）。
 func (a *Adapter) publishSessionEvent(sessionID string, ev pluginbridge.PluginEvent) {
 	st := a.subs
 	st.mu.Lock()
@@ -183,14 +235,62 @@ func (a *Adapter) publishSessionEvent(sessionID string, ev pluginbridge.PluginEv
 		st.mu.Unlock()
 		return
 	}
+	drops := st.flushProgressLocked(sessionID)
 	st.noteLocked(sessionID, ev)
-	drops := st.deliverLocked(sessionID, ev)
+	drops = append(drops, st.deliverLocked(sessionID, ev)...)
+	if subscribeTerminal(ev) {
+		runID, _ := ev.Payload[payloadRunID].(string)
+		st.endProgressLocked(sessionID, runID)
+	}
 	st.mu.Unlock()
 	a.subscribeLogDrops(sessionID, drops)
 }
 
-// closeSubscriptions 在 adapter.close 时停止轮询并结束全部订阅：返回时各订阅的 channel 都已关闭。之后的 Subscribe 返回
-// 错误，publishSessionEvent 丢弃事件。可以重复调用。
+// publishReplyProgress 推送插件 Turn runID 的回复进度事件（agent_message_chunk 对应的 session.updated），按设计决定 D15 合并
+// （见文件开头）：静默之后的第一条立即推送并开始窗口，窗口内只保留最新的一条，窗口结束时可见内容与上次推送的不同才推送；
+// 同一会话的其他事件推送之前先推出待推送的一条；该 Turn 的终态事件之后一律丢弃。没有订阅或 adapter.close 之后丢弃，也不保留
+// 合并状态。与 publishSessionEvent 一样从不阻塞，可以在钩子中调用。
+// 调用方：events.go 的 handleLiveUpdate（19.1）。
+func (a *Adapter) publishReplyProgress(sessionID, runID string, ev pluginbridge.PluginEvent) {
+	st := a.subs
+	st.mu.Lock()
+	if st.closed {
+		st.mu.Unlock()
+		return
+	}
+	if len(st.subs[sessionID]) == 0 {
+		st.dropProgressLocked(sessionID)
+		st.mu.Unlock()
+		return
+	}
+	var drops []string
+	p := st.progress[sessionID]
+	if p != nil && p.runID != runID {
+		// 同一会话的另一个 Turn（上一个 Turn 的状态通常已由它的终态结束）：先按顺序推出上一个 Turn 待推送的事件。
+		drops = st.flushProgressLocked(sessionID)
+		p.stop()
+		p = nil
+	}
+	if p == nil {
+		p = &subscribeProgress{runID: runID}
+		st.progress[sessionID] = p
+	}
+	switch {
+	case p.ended:
+		// 终态之后到达的同一 Turn 的进度：不再推送（SessionManager 按顺序分发同一会话的更新，正常不会出现）。
+	case p.timer != nil:
+		p.pending = &ev // 窗口内：只保留最新的一条
+	case !p.sameAsSent(ev):
+		drops = append(drops, st.deliverLocked(sessionID, ev)...)
+		p.sent = &ev
+		a.subscribeOpenWindowLocked(sessionID, p)
+	}
+	st.mu.Unlock()
+	a.subscribeLogDrops(sessionID, drops)
+}
+
+// closeSubscriptions 在 adapter.close 时停止轮询并结束全部订阅：返回时各订阅的 channel 都已关闭。待推送的回复进度事件随之
+// 丢弃，合并窗口的计时器停止。之后的 Subscribe 返回错误，publishSessionEvent 与 publishReplyProgress 丢弃事件。可以重复调用。
 // 调用方：probe.go 的 Close（17.2）。
 func (a *Adapter) closeSubscriptions() {
 	st := a.subs
@@ -198,6 +298,9 @@ func (a *Adapter) closeSubscriptions() {
 	if !st.closed {
 		st.closed = true
 		close(st.done)
+	}
+	for id := range st.progress {
+		st.dropProgressLocked(id)
 	}
 	cancel := st.pollCancel
 	st.mu.Unlock()
@@ -259,6 +362,92 @@ func (a *Adapter) subscribeLogDrops(sessionID string, drops []string) {
 		a.log.Warn(subscribeMsgDropping, redact.String("session_id", sessionID), redact.String("event_type", eventType),
 			redact.Int("limit", subscribeQueueLimit))
 	}
+}
+
+// ---- 回复进度的合并（设计决定 D15，见文件开头）----
+
+// subscribeOpenWindowLocked 为 p 开始一个新的窗口：subscribeProgressWindow 之后在 a.clock 上调用 subscribeProgressWindowEnd。
+// 调用方持有 st.mu。
+func (a *Adapter) subscribeOpenWindowLocked(sessionID string, p *subscribeProgress) {
+	p.gen++
+	gen := p.gen
+	p.timer = a.clock.AfterFunc(subscribeProgressWindow, func() { a.subscribeProgressWindowEnd(sessionID, p, gen) })
+}
+
+// subscribeProgressWindowEnd 是窗口计时器的回调（在新的 goroutine 中执行）：窗口内有待推送的事件、且可见内容与上次推送的不同
+// 时推送它并开始下一个窗口，否则丢弃它并回到静默。窗口已被终态、退订、新的 Turn 或 adapter.close 结束（合并状态已换掉或代数
+// 已变）时什么也不做。
+func (a *Adapter) subscribeProgressWindowEnd(sessionID string, p *subscribeProgress, gen uint64) {
+	st := a.subs
+	st.mu.Lock()
+	if st.closed || st.progress[sessionID] != p || p.gen != gen {
+		st.mu.Unlock()
+		return
+	}
+	p.timer = nil
+	ev := p.pending
+	p.pending = nil
+	var drops []string
+	if ev != nil && !p.sameAsSent(*ev) {
+		drops = st.deliverLocked(sessionID, *ev)
+		p.sent = ev
+		a.subscribeOpenWindowLocked(sessionID, p)
+	}
+	st.mu.Unlock()
+	a.subscribeLogDrops(sessionID, drops)
+}
+
+// flushProgressLocked 在推送 sessionID 的其他事件之前推出待推送的回复进度事件，保持同一会话事件的顺序；可见内容与上次推送的
+// 相同时丢弃它。窗口照常计时。返回开始丢弃事件的订阅所丢弃的事件类型。调用方持有 st.mu。
+func (st *subscribeState) flushProgressLocked(sessionID string) []string {
+	p := st.progress[sessionID]
+	if p == nil || p.pending == nil {
+		return nil
+	}
+	ev := p.pending
+	p.pending = nil
+	if p.sameAsSent(*ev) {
+		return nil
+	}
+	p.sent = ev
+	return st.deliverLocked(sessionID, *ev)
+}
+
+// endProgressLocked 在 sessionID 的终态事件推送之后结束 Turn runID 的合并：停止窗口，之后该 Turn 的回复进度一律丢弃。
+// 调用方持有 st.mu。
+func (st *subscribeState) endProgressLocked(sessionID, runID string) {
+	if p := st.progress[sessionID]; p != nil {
+		p.stop()
+	}
+	if runID == "" || len(st.subs[sessionID]) == 0 {
+		delete(st.progress, sessionID)
+		return
+	}
+	st.progress[sessionID] = &subscribeProgress{runID: runID, ended: true}
+}
+
+// dropProgressLocked 丢弃 sessionID 的合并状态与待推送的事件并停止窗口：会话的最后一个订阅结束、没有订阅或 adapter.close。
+// 调用方持有 st.mu。
+func (st *subscribeState) dropProgressLocked(sessionID string) {
+	if p := st.progress[sessionID]; p != nil {
+		p.stop()
+		delete(st.progress, sessionID)
+	}
+}
+
+// subscribeTerminal 报告 ev 是否是终态事件 run.completed、run.interrupted 或 run.failed。
+func subscribeTerminal(ev pluginbridge.PluginEvent) bool {
+	switch ev.Type {
+	case eventRunCompleted, eventRunInterrupted, eventRunFailed:
+		return true
+	}
+	return false
+}
+
+// subscribeSameContent 报告两个事件的可见内容是否相同：type、status、summary 与 payload 都相同，忽略每个事件都不同的 ID 与
+// CreatedAt（设计决定 D15）。
+func subscribeSameContent(x, y pluginbridge.PluginEvent) bool {
+	return x.Type == y.Type && x.Status == y.Status && x.Summary == y.Summary && reflect.DeepEqual(x.Payload, y.Payload)
 }
 
 // push 把 ev 追加到队列，从不阻塞。队列已满时先丢弃一条（subscribeDropIndex），返回被丢弃事件的类型，以及它是否是本次
@@ -355,7 +544,8 @@ func (a *Adapter) subscribePump(sub *subscribeSub) {
 	}
 }
 
-// subscribeRemove 移除订阅；会话的最后一个订阅结束时一并移除它的轮询状态。随后唤醒轮询 goroutine：没有任何订阅时它停止计时。
+// subscribeRemove 移除订阅；会话的最后一个订阅结束时一并移除它的轮询状态，并丢弃待推送的回复进度事件、停止合并窗口（设计
+// 决定 D15）。随后唤醒轮询 goroutine：没有任何订阅时它停止计时。
 func (a *Adapter) subscribeRemove(sub *subscribeSub) {
 	st := a.subs
 	st.mu.Lock()
@@ -364,6 +554,7 @@ func (a *Adapter) subscribeRemove(sub *subscribeSub) {
 		if len(set) == 0 {
 			delete(st.subs, sub.sessionID)
 			delete(st.watches, sub.sessionID)
+			st.dropProgressLocked(sub.sessionID)
 		}
 	}
 	st.mu.Unlock()
@@ -570,7 +761,9 @@ func (a *Adapter) subscribeEmit(c subscribeChange) {
 	st.mu.Lock()
 	var drops []string
 	if !st.closed && st.watches[c.sessionID] == c.watch && c.watch.hintSeq == c.seq {
-		drops = st.deliverLocked(c.sessionID, ev)
+		// 与 publishSessionEvent 相同：先推出待推送的回复进度事件（设计决定 D15；轮询只比较没有插件 Turn 的会话，通常没有）。
+		drops = st.flushProgressLocked(c.sessionID)
+		drops = append(drops, st.deliverLocked(c.sessionID, ev)...)
 	}
 	st.mu.Unlock()
 	a.subscribeLogDrops(c.sessionID, drops)

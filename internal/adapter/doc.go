@@ -67,6 +67,7 @@
 //	hintMetadata(rec, endedRunID) map[string]string                     （sessions.go，D13）：events.go（19.1）
 //	terminalEvent(rec kiro.TurnRecord) PluginEvent                      （events.go，19.1）：events.go、wait.go（21.1）
 //	publishSessionEvent(id, ev)                                         （subscribe.go，19.2）：events.go（19.1）、approval.go（22.1）、control.go（26.2）
+//	publishReplyProgress(id, runID, ev)                                 （subscribe.go，D15）：events.go（19.1）
 //	closeSubscriptions()                                                （subscribe.go，19.2）：probe.go Close（17.2）
 //	promptAndAwaitAck(ctx, id, cwd, prompt) (SendReceipt, *kiro.Turn, error) （send.go，20.2）：send.go、draft.go（24.1）
 //	readSessionBody(ctx, id, enough) (sessionBody, error)               （body.go，20.2）：send.go VerifyVisibility、history.go（25.1）

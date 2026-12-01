@@ -2,7 +2,7 @@ package adapter
 
 // 本文件把 SessionManager 的实时更新与 Turn 终态映射为 Plugin_Event，并提供各组构造事件所用的函数（任务 19.1；设计
 // Plugin_Event 类型一节与 Hub 0.1.24 Integration Constraints；需求 4.8、11.7、13.1–13.4、13.11、14.3–14.7、14.12）。
-// 推送给订阅经 subscribe.go 的 publishSessionEvent。
+// 推送给订阅经 subscribe.go 的 publishSessionEvent；回复片段的进度事件经 publishReplyProgress 按会话合并（设计决定 D15）。
 //
 // 事件约定（各组构造事件时遵守）：每个事件的 payload 带 session_id 与 native_session（sessionEvent 自动加入）；
 // 会话目录信息变化的事件（轮询发现的变化与删除、重命名、删除）与 run.* 终态事件另带 session_hint（含与 listSessions
@@ -21,13 +21,16 @@ package adapter
 // 覆盖已经显示的流式回复。
 //
 // 映射（eventsForUpdate、eventsForCatalogChange 与 terminalEvent 只构造事件、不推送；handle* 构造之后交给
-// publishSessionEvent）：
+// publishSessionEvent，回复片段的进度事件交给 publishReplyProgress 合并，见下文）：
 //
 //   - 插件 Turn 的第一条表明受理的更新（SessionUpdate.AcknowledgesPrompt：user_message_id_assigned、turn_start、回复或思考
 //     片段、工具调用）→ run.started（running）。运行状态由此变为 running，因此带 detail_snapshot，另带 prompt 中图片的
 //     元数据。session/load 之后尾随的 config_option_update 不算受理：受理之前就被拒的 prompt（例如会话被其他客户端占用）
 //     不产生进度事件，SessionManager 也不为它调用 TurnEnded，因此也没有终态事件。
-//   - agent_message_chunk → session.updated（running），summary 为截至此刻的回复（不含思考）的前 600 个字符。
+//   - agent_message_chunk → session.updated（running），summary 为截至此刻的回复（不含思考）的前 600 个字符。每个片段都
+//     构造事件，推送经 subscribe.go 的 publishReplyProgress 按会话合并（设计决定 D15）：静默之后的第一条立即推送，之后每
+//     200 毫秒至多一条、只推可见内容有变化的最新一条；同一会话的其他事件与终态事件推送之前先推出待推送的一条。Hub 用每个
+//     事件的 text 整条替换助手消息，不依赖逐片段的事件；逐片段推送时一轮长回复有数百个事件，Panel 的渲染明显滞后。
 //   - tool_call 与 tool_call_update → session.updated（running），payload.tool 含 tool_call_id、title、kind 与步骤状态
 //     status（running、completed、failed）。事件本身的 status 保持 running：Hub 把 status 为 failed 或 interrupted 的事件
 //     当作 Turn 的终态。
@@ -197,12 +200,33 @@ func newEventsState() *eventsState {
 
 // ---- SessionManager 钩子的处理函数（New 接线，在会话的分发 goroutine 中调用，必须很快返回）----
 
-// handleLiveUpdate 处理 SessionHooks.Update（需求 13.1–13.4）：经 eventsForUpdate 构造事件，按顺序交给
-// a.publishSessionEvent。只读内存，不发 ACP 请求。
+// handleLiveUpdate 处理 SessionHooks.Update（需求 13.1–13.4）：经 eventsForUpdate 构造事件，按顺序推送。回复片段的进度事件
+// （eventsIsReplyProgress）交给 a.publishReplyProgress 按会话合并（设计决定 D15：同一会话每 200 毫秒至多推送一条，变化最晚
+// 在窗口结束时推出），其余事件交给 a.publishSessionEvent，后者先推出待推送的回复进度，保持同一会话事件的顺序。只读内存，
+// 不发 ACP 请求。
 func (a *Adapter) handleLiveUpdate(u kiro.LiveUpdate) {
 	for _, ev := range a.eventsForUpdate(u) {
+		if eventsIsReplyProgress(u, ev) {
+			a.publishReplyProgress(u.SessionID, u.RunID, ev)
+			continue
+		}
 		a.publishSessionEvent(u.SessionID, ev)
 	}
+}
+
+// eventsIsReplyProgress 报告 ev 是否是插件 Turn 的回复片段（agent_message_chunk）对应的进度事件：session.updated，不带工具
+// 步骤、detail_snapshot 与 session_hint。只有这类事件按设计决定 D15 合并；run.started（带 detail_snapshot，运行状态由此
+// 变为 running）、工具步骤（状态变化不能丢）与目录事件都逐条推送。
+func eventsIsReplyProgress(u kiro.LiveUpdate, ev pluginbridge.PluginEvent) bool {
+	if u.RunID == "" || u.Update.SessionUpdate != kiro.UpdateAgentMessageChunk || ev.Type != eventSessionUpdated {
+		return false
+	}
+	for _, key := range []string{payloadTool, payloadDetailSnapshot, payloadSessionHint} {
+		if _, ok := ev.Payload[key]; ok {
+			return false
+		}
+	}
+	return true
 }
 
 // handleTurnEnded 处理 SessionHooks.TurnEnded（需求 4.8、13.10）：把 a.terminalEvent(rec) 推送给该会话的订阅，与 waitForRun

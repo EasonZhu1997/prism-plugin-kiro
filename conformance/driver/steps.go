@@ -26,6 +26,7 @@ const (
 	tagDraftB   = "[草稿B]"
 	tagApproval = "[审批]"
 	tagLong     = "[长任务]"
+	tagBurst    = "[突发]"
 	gateDraftA  = "conformance-draft-a" // 会话 A 的首个 Turn 在该闸门打开后才继续
 
 	// thoughtMarker 出现在场景的全部 agent_thought_chunk 中，不得出现在回复、摘要与历史中（需求 13.3、17.6）。
@@ -56,6 +57,7 @@ func (d *driver) steps() []step {
 		{"adapter.startDraftWithMessage：新建会话 A 并发送首条消息，session/new 不传未选择的项", d.stepStartDraftA},
 		{"adapter.subscribe：订阅会话 A，不加载会话", d.stepSubscribeA},
 		{"adapter.waitForRun：返回终态事件，订阅收到进度与相同的终态，Turn 结束后关闭会话", d.stepWaitA},
+		{"回复片段的突发：同一会话的回复进度合并推送（D15），事件数有上界，终态之前的最后一条带完整回复", d.stepBurst},
 		{"带选择的草稿：session/new 只传明确选择的 modeId 与 modelId，权限与推理强度先于首条消息应用，换到另一个模型后省略推理强度", d.stepDraftSelections},
 		{"adapter.readHistoryStream：从新到旧推送最近的 Turn，向前翻页、映射与 ID 稳定，读完关闭会话", d.stepHistory},
 		{"adapter.readDetail：3 秒内返回模型、推理强度、权限与计划模式控件，不加载会话", d.stepDetail},
