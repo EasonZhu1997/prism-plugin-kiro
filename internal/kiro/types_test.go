@@ -260,6 +260,80 @@ func TestClientTypesDecodeUpdates(t *testing.T) {
 	}
 }
 
+// 覆盖：需求 5.5、17.3（按 Kiro CLI 3.8.0 的实测夹具解码经 _session/steer 投递的用户消息：引导消息与边界标记的 source
+// 都为 steer、都没有 userMessageTag；边界标记的文本为空、steeringClearedIds 列出引导消息；普通用户消息与 history 中的
+// 引导消息照常识别；source 或 steeringClearedIds 的类型不符时其余字段照常解码）
+func TestClientTypesDecodeSteer(t *testing.T) {
+	const steerID = "steer-fd5238cf-9d0d-47ec-9879-bb134397cea8"
+	var users, steers, boundaries int
+	for _, u := range clientTestLoadFixture(t, "kiro-3.8.0/session_load_replay_limit.json").updates(t) {
+		up := u.update
+		k := up.Meta.Kiro
+		if up.SessionUpdate != UpdateUserMessageChunk {
+			if up.IsSteer() || up.IsSteeringBoundary() {
+				t.Errorf("只有 user_message_chunk 可能是引导消息：%+v", up)
+			}
+			continue
+		}
+		switch {
+		case up.IsSteeringBoundary():
+			boundaries++
+			if !up.IsSteer() || !strings.HasPrefix(k.MessageID, SteeringBoundaryPrefix) || len(k.SteeringClearedIDs) != 1 ||
+				k.SteeringClearedIDs[0] != steerID || k.UserMessageTag != "" || up.Content == nil || up.Content.Text != "" {
+				t.Errorf("引导边界标记 = %+v，内容 %+v", k, up.Content)
+			}
+		case up.IsSteer():
+			steers++
+			if k.MessageID != steerID || k.UserMessageTag != "" || !k.Replay || up.Content == nil || up.Content.Text == "" {
+				t.Errorf("引导消息 = %+v，内容 %+v", k, up.Content)
+			}
+		default:
+			users++
+			if k.Source != "" || k.UserMessageTag == "" {
+				t.Errorf("普通用户消息 = %+v", k)
+			}
+		}
+	}
+	if users != 1 || steers != 1 || boundaries != 1 {
+		t.Fatalf("回放中普通用户消息、引导消息与边界标记应各 1 条，实际 %d、%d、%d", users, steers, boundaries)
+	}
+
+	var page HistoryPage
+	history := clientTestLoadFixture(t, "kiro-3.8.0/kiro_session_history_with_turns.json")
+	if err := decodeLenient(history.result(t, "p1.session_history_before_turn_end_limit100"), &page); err != nil {
+		t.Fatalf("解码 history 响应失败：%v", err)
+	}
+	steers = 0
+	for _, u := range page.Updates {
+		if u.IsSteer() {
+			steers++
+			if u.IsSteeringBoundary() || u.IsReplay() || u.Meta.Kiro.MessageID != steerID {
+				t.Errorf("history 中的引导消息 = %+v", u.Meta.Kiro)
+			}
+		}
+	}
+	if steers != 1 {
+		t.Errorf("history 中应有 1 条引导消息，实际 %d 条", steers)
+	}
+
+	var u SessionUpdate
+	raw := `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":""},"_meta":{"kiro":{"messageId":"steering_boundary_1","source":"steer","steeringClearedIds":"steer-1","futureKey":{"x":1}}}}`
+	if err := decodeLenient([]byte(raw), &u); err != nil {
+		t.Fatalf("字段类型不符时应宽松解码：%v", err)
+	}
+	if !u.IsSteeringBoundary() || u.Meta.Kiro.SteeringClearedIDs != nil || u.Meta.Kiro.MessageID != "steering_boundary_1" || u.Content == nil {
+		t.Errorf("steeringClearedIds 类型不符时按 messageId 仍应识别为边界标记：%+v", u)
+	}
+	u = SessionUpdate{}
+	raw = `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"补充"},"_meta":{"kiro":{"messageId":"steer-1","source":7,"timestamp":"2026-12-01T05:46:40.446Z"}}}`
+	if err := decodeLenient([]byte(raw), &u); err != nil {
+		t.Fatalf("字段类型不符时应宽松解码：%v", err)
+	}
+	if u.IsSteer() || u.Meta.Kiro.MessageID != "steer-1" || u.Meta.Kiro.Timestamp == "" || u.Content == nil || u.Content.Text != "补充" {
+		t.Errorf("source 类型不符时该字段为空、其余字段照常解码：%+v", u)
+	}
+}
+
 // 覆盖：需求 5.5（未知的 sessionUpdate 类型与字段一律忽略；字段类型与预期不符时保留其余字段；content 形状不符时忽略 content）
 func TestClientTypesDecodeTolerance(t *testing.T) {
 	var u SessionUpdate

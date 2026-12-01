@@ -64,6 +64,11 @@ const (
 	StepHuge    = "huge"    // 发送一条 text 长度为 Bytes 的 agent_message_chunk（单行超过 64 MiB 时用）
 	StepExit    = "exit"    // 进程以退出码 Code 意外退出
 	StepStderr  = "stderr"  // 向 stderr 写一行 Text
+	// StepSteer 是 Kiro 自带客户端在 Turn 进行中经 `_session/steer` 投递的引导消息 Text（Kiro CLI 3.8.0 实测）：正文中
+	// 是 source 为 steer、没有 userMessageTag 的 user_message_chunk（messageId 为 steer-<uuid>），位于投递时的位置；
+	// Turn 结束后另有一条文本为空的边界标记（messageId 为 steering_boundary_<uuid>，steeringClearedIds 列出本 Turn
+	// 的引导消息）。只用于预置的历史 Turn（turns 与 runningTurn，后者没有边界标记），不能用于 prompt 脚本。
+	StepSteer = "steer"
 )
 
 // Scenario 是 Fake_ACP_Agent 的场景，可写成 JSON 文件，也可在 Go 测试中直接构造。所有字段都可省略，
@@ -286,9 +291,12 @@ type Step struct {
 	DelayMs      int `json:"delayMs,omitempty"`
 	ChunkDelayMs int `json:"chunkDelayMs,omitempty"`
 
-	// thought、message、badLine、stderr：文本；Chunks 为拆成的片段数（默认 1）。
+	// thought、message、badLine、stderr、steer：文本；Chunks 为拆成的片段数（默认 1，steer 不拆分）。
 	Text   string `json:"text,omitempty"`
 	Chunks int    `json:"chunks,omitempty"`
+	// steer：WindowEdge 为 true 时，回放与 `_kiro/session/history` 的窗口起点可以停在这条引导消息上。实测 3.8.0 的窗口
+	// 只对齐到普通用户消息（limit 为 2 时仍从该 Turn 的用户消息开始），这里用来验证分页从引导消息处切开时客户端的处理。
+	WindowEdge bool `json:"windowEdge,omitempty"`
 
 	// tool：Title 是 tool_call 的说明（agent 写的标题），Command 是命令文本（审批请求的 toolCall.title），
 	// Kind 默认 execute，Output 是工具输出，Fail 让工具以 failed 结束。
@@ -538,13 +546,13 @@ func (sc *Scenario) Validate() error {
 		}
 	}
 	if sc.Prompt.Default != nil {
-		errs = append(errs, validateTurn("prompt.default", *sc.Prompt.Default)...)
+		errs = append(errs, validatePromptTurn("prompt.default", *sc.Prompt.Default)...)
 	}
 	for i, t := range sc.Prompt.Queue {
-		errs = append(errs, validateTurn(fmt.Sprintf("prompt.queue[%d]", i), t)...)
+		errs = append(errs, validatePromptTurn(fmt.Sprintf("prompt.queue[%d]", i), t)...)
 	}
 	for i, r := range sc.Prompt.Rules {
-		errs = append(errs, validateTurn(fmt.Sprintf("prompt.rules[%d].turn", i), r.Turn)...)
+		errs = append(errs, validatePromptTurn(fmt.Sprintf("prompt.rules[%d].turn", i), r.Turn)...)
 	}
 	for i, f := range sc.Faults {
 		if f.Method == "" {
@@ -589,7 +597,7 @@ func validateTurn(where string, t TurnSpec) []error {
 	for i, st := range t.Steps {
 		switch st.Type {
 		case StepThought, StepMessage, StepTool, StepWait, StepGate, StepRaw, StepNotify, StepRequest,
-			StepBadLine, StepHuge, StepExit, StepStderr:
+			StepBadLine, StepHuge, StepExit, StepStderr, StepSteer:
 		default:
 			errs = append(errs, fmt.Errorf("%s.steps[%d] 的 type 取值无效：%q", where, i, st.Type))
 		}
@@ -601,6 +609,17 @@ func validateTurn(where string, t TurnSpec) []error {
 		}
 		if st.Type == StepRaw && len(st.Update) == 0 {
 			errs = append(errs, fmt.Errorf("%s.steps[%d] 的 raw 缺少 update", where, i))
+		}
+	}
+	return errs
+}
+
+// validatePromptTurn 检查 prompt 脚本：在 validateTurn 之外，steer 步骤只能用于会话预置的历史 Turn。
+func validatePromptTurn(where string, t TurnSpec) []error {
+	errs := validateTurn(where, t)
+	for i, st := range t.Steps {
+		if st.Type == StepSteer {
+			errs = append(errs, fmt.Errorf("%s.steps[%d] 的 steer 只能用于会话预置的 turns 与 runningTurn", where, i))
 		}
 	}
 	return errs

@@ -86,6 +86,16 @@ const (
 	BoundaryRecovered = "recovered"
 )
 
+// 用户消息的 _meta.kiro.source（Kiro CLI 3.8.0 实测，见 CONTRACT 的“Kiro CLI 3.8.0 复核”）。Kiro 自带客户端在 Turn
+// 进行中继续输入时调用 _session/steer，回放与 _kiro/session/history 中因此多出两种 source 为 steer、没有
+// userMessageTag 的 user_message_chunk：引导消息本身（messageId 形如 steer-<uuid>，位于投递时的位置，即同一个 Turn
+// 的中间），以及 Turn 结束后写入的边界标记（messageId 形如 steering_boundary_<uuid>，文本为空，steeringClearedIds
+// 列出已清除的引导消息）。普通用户消息没有 source。
+const (
+	UserSourceSteer        = "steer"
+	SteeringBoundaryPrefix = "steering_boundary_"
+)
+
 // 会话配置项的 id 与 category（Option_Catalog 的来源）。
 const (
 	ConfigIDMode        = "mode"
@@ -445,6 +455,10 @@ type KiroUpdateMeta struct {
 	SelectedOption string `json:"selectedOption,omitempty"` // interaction_resolved
 	FailureReason  string `json:"failureReason,omitempty"`  // 失败的 tool_call_update：cancelled、denied 或 error
 	ErrorType      string `json:"errorType,omitempty"`      // display_error
+	// Source 是用户消息的来源：经 _session/steer 投递的引导消息与引导边界标记为 steer（UserSourceSteer）。
+	Source string `json:"source,omitempty"`
+	// SteeringClearedIDs 是引导边界标记列出的、Turn 结束时已清除的引导消息 ID。
+	SteeringClearedIDs []string `json:"steeringClearedIds,omitempty"`
 }
 
 // UnmarshalJSON 解码 update：content 按类型解码为内容块（消息片段）或工具输出列表（工具调用），形状不符时
@@ -487,6 +501,19 @@ func (u SessionUpdate) InfoKind() string {
 		return ""
 	}
 	return u.Meta.Kiro.Kind
+}
+
+// IsSteer 报告 update 是否是经 _session/steer 投递的用户消息：source 为 steer 的 user_message_chunk，包括引导消息本身
+// 与 Turn 结束后写入的边界标记（IsSteeringBoundary）。它们不开始新的 Turn。
+func (u SessionUpdate) IsSteer() bool {
+	return u.SessionUpdate == UpdateUserMessageChunk && u.Meta.Kiro.Source == UserSourceSteer
+}
+
+// IsSteeringBoundary 报告 update 是否是 Turn 结束后写入的引导边界标记：source 为 steer，messageId 以
+// steering_boundary_ 开头或带 steeringClearedIds。它的文本为空，不是用户输入，也不影响 Turn 的划分与结果。
+func (u SessionUpdate) IsSteeringBoundary() bool {
+	k := u.Meta.Kiro
+	return u.IsSteer() && (strings.HasPrefix(k.MessageID, SteeringBoundaryPrefix) || len(k.SteeringClearedIDs) > 0)
 }
 
 // AcknowledgesPrompt 报告 update 是否表明 prompt 已被受理（Prompt_Acknowledgement 的更新部分）：kind 为

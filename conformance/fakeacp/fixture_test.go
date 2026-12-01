@@ -405,6 +405,171 @@ func TestFixtureHistoryWithTurns(t *testing.T) {
 	}
 }
 
+// 覆盖：需求 21.1（Kiro 自带客户端在 Turn 进行中经 _session/steer 投递后，回放与 history 中多出 source 为 steer、没有
+// userMessageTag 的 user_message_chunk：引导消息在投递时的位置；边界标记紧跟 turn_end，文本为空，steeringClearedIds
+// 列出该 Turn 的引导消息；history 中两者都不带回放标记；窗口默认只对齐到普通用户消息，标为 WindowEdge 的引导消息也可以
+// 作为窗口起点）；与 kiro-3.8.0/session_load_replay_limit.json、kiro-3.8.0/kiro_session_history_with_turns.json 比对。
+func TestFixtureSteerEntries(t *testing.T) {
+	fxLoad := fixtureStep(t, "kiro-3.8.0/session_load_replay_limit.json", "p4.session_load_after_exit.1")
+	fxHist := fixtureStep(t, "kiro-3.8.0/kiro_session_history_with_turns.json", "p1.session_history_before_turn_end_limit100")
+	find := func(updates []json.RawMessage, prefix string) json.RawMessage {
+		for _, u := range updates {
+			if strings.HasPrefix(kiroField(u, "messageId"), prefix) {
+				return u
+			}
+		}
+		return nil
+	}
+	raws := func(msgs []tmsg) []json.RawMessage {
+		var out []json.RawMessage
+		for _, m := range msgs {
+			out = append(out, updateRaw(m))
+		}
+		return out
+	}
+	var fxPage struct {
+		Updates []json.RawMessage `json:"updates"`
+	}
+	_ = json.Unmarshal(fxHist.Result, &fxPage)
+	fxReplay := raws(replayOnly(fixtureMsgs(fxLoad.Notifications)))
+	fxSteer, fxBoundary, fxHistSteer := find(fxReplay, "steer-"), find(fxReplay, "steering_boundary_"), find(fxPage.Updates, "steer-")
+	if fxSteer == nil || fxBoundary == nil || fxHistSteer == nil {
+		t.Fatal("夹具中应有引导消息与边界标记")
+	}
+
+	world := func(edge bool) (*tclient, []json.RawMessage) {
+		w := MustWorld(&Scenario{Sessions: []SessionSpec{{SessionID: fixtureSession, Cwd: "/workspace/project", Turns: []TurnSpec{
+			{User: &UserSpec{Text: "写文件"}, Steps: []Step{
+				{Type: StepTool, Title: "Write hello to acpprobe.txt", Command: "echo hello > acpprobe.txt"},
+				{Type: StepSteer, Text: "补充说明", WindowEdge: edge},
+				{Type: StepMessage, Text: "好"},
+			}},
+			{User: &UserSpec{Text: "第二轮"}, Steps: []Step{{Type: StepMessage, Text: "好"}}},
+		}}}})
+		c := newClient(t, w)
+		c.initialize()
+		_, during := c.load(fixtureSession, "/workspace/project", 0)
+		c.mustCall("session/close", map[string]any{"sessionId": fixtureSession})
+		return c, raws(replayOnly(during))
+	}
+	c, replay := world(false)
+	steer, boundary := find(replay, "steer-"), find(replay, "steering_boundary_")
+	for _, x := range []struct {
+		what     string
+		fx, fake json.RawMessage
+	}{{"回放中的引导消息", fxSteer, steer}, {"回放中的边界标记", fxBoundary, boundary}} {
+		if x.fake == nil {
+			t.Fatalf("Fake 的回放中没有%s", x.what)
+		}
+		if got, want := kiroKeys(x.fake), kiroKeys(x.fx); !equalStrings(got, want) {
+			t.Errorf("%s的 _meta.kiro 键 = %v，夹具为 %v", x.what, got, want)
+		}
+		assertSameShape(t, x.what, x.fx, x.fake)
+	}
+	steerID := kiroField(steer, "messageId")
+	var b struct {
+		Content struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		Meta struct {
+			Kiro struct {
+				SteeringClearedIDs []string `json:"steeringClearedIds"`
+			} `json:"kiro"`
+		} `json:"_meta"`
+	}
+	_ = json.Unmarshal(boundary, &b)
+	if b.Content.Text != "" || len(b.Meta.Kiro.SteeringClearedIDs) != 1 || b.Meta.Kiro.SteeringClearedIDs[0] != steerID {
+		t.Errorf("边界标记的文本应为空、steeringClearedIds 列出 %s：%s", steerID, boundary)
+	}
+	// firstTurnEnd 返回回放中第一轮 turn_end 的 messageId 与它的下标。
+	firstTurnEnd := func(replay []json.RawMessage) (string, int) {
+		for i, u := range replay {
+			if id := kiroField(u, "messageId"); strings.HasSuffix(id, "-turn-end") {
+				return id, i
+			}
+		}
+		t.Fatal("回放中没有 turn_end")
+		return "", -1
+	}
+	turnEnd, at := firstTurnEnd(replay)
+	if at+1 >= len(replay) || kiroField(replay[at+1], "messageId") != kiroField(boundary, "messageId") {
+		t.Errorf("边界标记应紧跟第一轮的 turn_end")
+	}
+	var users []string
+	for _, u := range replay {
+		var v struct {
+			SessionUpdate string `json:"sessionUpdate"`
+		}
+		_ = json.Unmarshal(u, &v)
+		if v.SessionUpdate == "user_message_chunk" && kiroField(u, "userMessageTag") != "" {
+			users = append(users, kiroField(u, "messageId"))
+		}
+	}
+	if len(users) != 2 {
+		t.Fatalf("回放应有两条普通用户消息（带 userMessageTag），实际 %v", users)
+	}
+
+	history := func(c *tclient, before string, limit int) ([]json.RawMessage, string) {
+		res, _ := c.mustCall("_kiro/session/history", map[string]any{"sessionId": fixtureSession, "beforeMessageId": before, "limit": limit})
+		var p struct {
+			Updates []json.RawMessage `json:"updates"`
+			Oldest  string            `json:"oldestLoadedMessageId"`
+		}
+		_ = json.Unmarshal(res, &p)
+		return p.Updates, p.Oldest
+	}
+	// 与实测一致：以 turn_end 为游标、limit 为 2 时窗口越过引导消息，从该 Turn 的用户消息开始。
+	page, oldest := history(c, turnEnd, 2)
+	histSteer := find(page, "steer-")
+	if oldest != users[0] || len(page) == 0 || kiroField(page[0], "messageId") != users[0] || histSteer == nil {
+		t.Fatalf("history 窗口应从第一轮的用户消息开始并含引导消息：oldest %q，%d 条", oldest, len(page))
+	}
+	if got, want := kiroKeys(histSteer), kiroKeys(fxHistSteer); !equalStrings(got, want) {
+		t.Errorf("history 中引导消息的 _meta.kiro 键 = %v，夹具为 %v", got, want)
+	}
+	page, _ = history(c, users[1], 100)
+	var wantKeys []string
+	for _, k := range kiroKeys(fxBoundary) {
+		if k != "replay" {
+			wantKeys = append(wantKeys, k)
+		}
+	}
+	if hb := find(page, "steering_boundary_"); hb == nil || !equalStrings(kiroKeys(hb), wantKeys) {
+		t.Errorf("第二轮之前的 history 应带第一轮的边界标记（不带回放标记，键为 %v）", wantKeys)
+	}
+
+	// 回放窗口：没有 WindowEdge 时任何 replayLimit 都不会从引导消息开始；有 WindowEdge 时某些 replayLimit 会。
+	starts := func(c *tclient) map[string]bool {
+		set := map[string]bool{}
+		for limit := 1; limit <= 30; limit++ {
+			res, _ := c.load(fixtureSession, "/workspace/project", limit)
+			c.mustCall("session/close", map[string]any{"sessionId": fixtureSession})
+			var r struct {
+				Meta struct {
+					ReplayWindow struct {
+						OldestLoadedMessageID string `json:"oldestLoadedMessageId"`
+					} `json:"replayWindow"`
+				} `json:"_meta"`
+			}
+			_ = json.Unmarshal(res, &r)
+			set[r.Meta.ReplayWindow.OldestLoadedMessageID] = true
+		}
+		return set
+	}
+	if set := starts(c); set[steerID] {
+		t.Errorf("没有 WindowEdge 时回放窗口不应从引导消息开始：%v", set)
+	}
+	edged, edgedReplay := world(true)
+	edgedSteer := kiroField(find(edgedReplay, "steer-"), "messageId")
+	if set := starts(edged); !set[edgedSteer] {
+		t.Errorf("WindowEdge 的引导消息应能作为回放窗口的起点：%v", set)
+	}
+	edgedEnd, _ := firstTurnEnd(edgedReplay)
+	if page, oldest := history(edged, edgedEnd, 2); oldest != edgedSteer || len(page) == 0 || kiroField(page[0], "messageId") != edgedSteer {
+		t.Errorf("WindowEdge 时以 turn_end 为游标、limit 为 2 的 history 应从引导消息开始：oldest %q", oldest)
+	}
+}
+
 // 覆盖：需求 21.2（Session_Lease 冲突：加载成功、prompt 以 SessionHeldElsewhereError 拒绝且之前没有任何更新）；
 // 与 session_prompt_held_elsewhere.json 比对。
 func TestFixturePromptHeldElsewhere(t *testing.T) {

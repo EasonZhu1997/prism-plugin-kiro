@@ -11,8 +11,10 @@ import (
 //   - 每个会话以一行不产生任何 update 的元数据行开头（ID 形如 context_snapshot_<uuid>）。
 //   - 每个 Turn 依次是：用户消息行（ID 为用户消息 ID，产生同一 messageId 的文本与图片 user_message_chunk）、
 //     turn_start 行（<executionId>-turn-start）、各步骤的行（回复与思考 <id>-say；工具调用 <toolu>-call 与
-//     <toolu>-result）、turn_completion 行（<executionId>-usage）与 turn_end 行（<executionId>-turn-end）。
-//   - replayLimit 与 history 的 limit 计的是行；窗口的起点向前对齐到所在 Turn 的用户消息行（“对齐到消息边界”）。
+//     <toolu>-result；引导消息 steer-<uuid>）、turn_completion 行（<executionId>-usage）与 turn_end 行
+//     （<executionId>-turn-end）；有引导消息的 Turn 在 turn_end 之后另有边界标记行（steering_boundary_<uuid>）。
+//   - replayLimit 与 history 的 limit 计的是行；窗口的起点向前对齐到所在 Turn 的用户消息行（“对齐到消息边界”），
+//     引导消息行不是边界（3.8.0 实测），场景标为 WindowEdge 的除外。
 //     实测：只有一个 Turn 的会话以 replayLimit 4 加载，回放 7 条 update，replayWindow 为
 //     {hasMore:true, remainingOlder:1, oldestLoadedMessageId:<用户消息 ID>}；以 turn_end 为游标、limit 2 读历史，
 //     得到 5 条 update，hasMore 为 true；再以用户消息 ID 为游标，得到 0 条，hasMore 为 false。
@@ -26,9 +28,11 @@ const (
 
 // row 是会话正文中的一行。
 type row struct {
-	id      string
-	turn    int // 所属 Turn 的序号；-1 为会话元数据行
-	first   bool
+	id    string
+	turn  int  // 所属 Turn 的序号；-1 为会话元数据行
+	first bool // Turn 的用户消息行
+	// edge 为 true 时窗口的起点也可以停在这一行（场景标为 WindowEdge 的引导消息）。
+	edge    bool
 	updates []obj
 }
 
@@ -49,7 +53,7 @@ func (s *session) lastRow() *row {
 	return s.rows[len(s.rows)-1]
 }
 
-// alignStart 把窗口起点向前对齐到所在 Turn 的第一行（用户消息行）。
+// alignStart 把窗口起点向前对齐到所在 Turn 的第一行（用户消息行），遇到标为窗口边界的行（edge）时停在那里。
 func alignStart(rows []*row, start int) int {
 	if start <= 0 || start >= len(rows) {
 		return max(start, 0)
@@ -58,7 +62,7 @@ func alignStart(rows []*row, start int) int {
 	if t < 0 {
 		return start
 	}
-	for start > 0 && !rows[start].first && rows[start-1].turn == t {
+	for start > 0 && !rows[start].first && !rows[start].edge && rows[start-1].turn == t {
 		start--
 	}
 	return start
@@ -210,9 +214,13 @@ func (s *session) seedTurn(spec TurnSpec, at time.Time, running bool) *liveTurnS
 	s.appendRow(buildUserRow(turn, newUUID(), tag, tick(), pc))
 	s.appendRow(&row{id: execID + "-turn-start", turn: turn, updates: []obj{turnStartUpdate(execID, tag, tick())}})
 	state := &liveTurnState{execID: execID}
-	var used []string
+	var used, steered []string
 	for _, st := range spec.Steps {
 		switch st.Type {
+		case StepSteer:
+			id := "steer-" + newUUID()
+			steered = append(steered, id)
+			s.appendRow(&row{id: id, turn: turn, edge: st.WindowEdge, updates: []obj{storedSteerChunk(id, st.Text, tick())}})
 		case StepThought, StepMessage:
 			kind := "agent_message_chunk"
 			if st.Type == StepThought {
@@ -252,6 +260,10 @@ func (s *session) seedTurn(spec TurnSpec, at time.Time, running bool) *liveTurnS
 	completion := withStoredID(turnCompletion(execID, status, 2*time.Second, used), execID+"-usage", tick())
 	s.appendRow(&row{id: execID + "-usage", turn: turn, updates: []obj{completion}})
 	s.appendRow(&row{id: execID + "-turn-end", turn: turn, updates: []obj{turnEndUpdate(execID, stop, tick())}})
+	if len(steered) > 0 {
+		id := "steering_boundary_" + newUUID()
+		s.appendRow(&row{id: id, turn: turn, updates: []obj{storedSteeringBoundary(id, steered, tick())}})
+	}
 	return nil
 }
 

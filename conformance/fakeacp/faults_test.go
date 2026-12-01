@@ -575,11 +575,18 @@ func TestScenarioValidation(t *testing.T) {
 		`{"faults":[{"method":"session/list","error":{"preset":"oops"}}]}`,
 		`{"auth":{"state":"sleepy"}}`,
 		`{"sessions":[{"sessionId":"a","cwd":"/w","effortLevel":"high"}]}`,
+		`{"prompt":{"default":{"steps":[{"type":"steer","text":"补充"}]}}}`,
+		`{"prompt":{"rules":[{"turn":{"steps":[{"type":"steer","text":"补充"}]}}]}}`,
 	}
 	for _, s := range bad {
 		if _, err := ParseScenario([]byte(s)); err == nil {
 			t.Errorf("无效场景应被拒绝：%s", s)
 		}
+	}
+	steered := `{"sessions":[{"sessionId":"a","cwd":"/w","turns":[{"steps":[{"type":"steer","text":"补充","windowEdge":true}]}],` +
+		`"runningTurn":{"steps":[{"type":"steer","text":"再补充"}]}}]}`
+	if _, err := ParseScenario([]byte(steered)); err != nil {
+		t.Errorf("预置的历史 Turn 可以有 steer 步骤：%v", err)
 	}
 	sc, err := ParseScenario(nil)
 	if err != nil || sc == nil {

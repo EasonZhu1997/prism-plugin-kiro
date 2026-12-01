@@ -198,6 +198,26 @@ func storedUserChunk(messageID, tag string, at time.Time, content obj) obj {
 	}
 }
 
+// storedSteerChunk 是回放与历史中经 `_session/steer` 投递的引导消息（3.8.0 实测）：source 为 steer，没有 userMessageTag。
+func storedSteerChunk(messageID, text string, at time.Time) obj {
+	return obj{
+		"_meta":         obj{"kiro": obj{"messageId": messageID, "source": "steer", "timestamp": timestamp(at)}},
+		"content":       obj{"text": text, "type": "text"},
+		"sessionUpdate": "user_message_chunk",
+	}
+}
+
+// storedSteeringBoundary 是 Turn 结束后写入的引导边界标记（3.8.0 实测）：文本为空，steeringClearedIds 列出已清除的
+// 引导消息。
+func storedSteeringBoundary(messageID string, cleared []string, at time.Time) obj {
+	return obj{
+		"_meta": obj{"kiro": obj{"messageId": messageID, "source": "steer", "steeringClearedIds": cleared,
+			"timestamp": timestamp(at)}},
+		"content":       obj{"text": "", "type": "text"},
+		"sessionUpdate": "user_message_chunk",
+	}
+}
+
 // toolInfo 描述一次工具调用。
 type toolInfo struct {
 	toolUseID  string

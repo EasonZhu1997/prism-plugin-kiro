@@ -23,6 +23,12 @@ package adapter
 // Progress 的步骤是按 toolCallId 合并的工具调用（Kind 为 tool、CallID 为 toolCallId，含标题、状态与输出）。插件发起的
 // Turn（正文中带 Run_ID 的 prompt 条目，以及实时阶段）取 SessionManager 的 Turn 快照组装，两种来源得到相同的形状。
 //
+// 引导消息（CONTRACT 的“Kiro CLI 3.8.0 复核”）：Kiro 自带客户端在 Turn 进行中经 _session/steer 投递的引导消息（source
+// 为 steer 的用户消息）并入当前 Turn，不开始新 Turn，也不改变 TurnID 与 OrderKey：它的文本是助手消息 Progress 中 Kind
+// 为 status 的步骤（标题为“用户追加：”加折叠成一行的文本，Detail 为全文，与工具输出一样受截断规则约束），和工具步骤
+// 按出现顺序排列；其中的图片（实测没有）与用户消息的图片一样只带元数据。Turn 结束后写入的边界标记（文本为空）被跳过。
+// 正文开头的引导消息属于窗口之前的 Turn，与其他没有用户消息的开头一样处理，继续向前翻页即可读到完整的 Turn。
+//
 // TurnID 与 OrderKey（需求 17.4）：TurnID 为用户消息的 messageId（插件 Turn 为 user_message_id_assigned 分配的 ID，
 // 与之后回放中的 messageId 相同）；OrderKey 为 Turn 开始时间（turn_start 的 timestamp，实时与回放相同；没有时取用户
 // 消息的时间）的 Unix 毫秒数，补零到 16 位，按字符串与数值排序都是时间顺序。同一流中一个 Turn 的 TurnID 与 OrderKey
@@ -47,6 +53,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	pluginbridge "github.com/Rokid-Prism/prism-plugin-sdk"
 
@@ -57,18 +64,19 @@ import (
 
 // history.stream 事件与历史消息的取值。
 const (
-	historyEventTurn     = "turn"
-	historyEventPageEnd  = "page_end"
-	historyEventEnd      = "end"
-	historyEventError    = "error"
-	historySourceInitial = "initial"
-	historySourceLive    = "live"
-	historyOpAppend      = "append"
-	historyOpReplace     = "replace"
-	historyRoleUser      = "user"
-	historyRoleAssistant = "assistant"
-	historyMessageText   = "text"
-	historyStepKindTool  = "tool"
+	historyEventTurn      = "turn"
+	historyEventPageEnd   = "page_end"
+	historyEventEnd       = "end"
+	historyEventError     = "error"
+	historySourceInitial  = "initial"
+	historySourceLive     = "live"
+	historyOpAppend       = "append"
+	historyOpReplace      = "replace"
+	historyRoleUser       = "user"
+	historyRoleAssistant  = "assistant"
+	historyMessageText    = "text"
+	historyStepKindTool   = "tool"
+	historyStepKindStatus = "status" // 引导消息的步骤（SDK 与 Hub 的步骤种类之一）
 )
 
 // 上限与时间。
@@ -100,6 +108,7 @@ const (
 	historyNoteElsewhere     = "（可能仍在其他客户端进行）"
 	historyTruncatedMark     = "…（内容过长，已截断）"
 	historyToolFallbackTitle = "工具调用"
+	historySteerTitle        = "用户追加：" // 引导消息步骤的标题前缀，后接折叠成一行的文本
 	historyErrorFallback     = "读取会话历史失败"
 	// historyWhat 是同步返回的错误中的操作名。
 	historyWhat = "读取会话历史"
@@ -358,24 +367,29 @@ func historyRetryable(err error) bool {
 // historySegment 是一个 Turn 在正文中的条目范围 entries[start:end]。
 type historySegment struct {
 	start, end int
-	// user 为 true 表示以用户消息开头；只有正文开头的一段可能没有用户消息（窗口之前的 Turn 的后半段）。
+	// user 为 true 表示以用户消息开头；只有正文开头的一段可能没有用户消息（窗口之前的 Turn 的后半段，可能以引导消息
+	// 开头）。
 	user bool
 }
 
 // historySegments 把正文切分为 Turn：每条用户消息开始一个新 Turn（同一 messageId 或同一次插件 prompt 的相邻内容块
-// 属于同一条消息），之后的条目归入该 Turn。Synthetic_Closure 不开始新 Turn。
+// 属于同一条消息），之后的条目归入该 Turn。Synthetic_Closure 与引导消息（source 为 steer）不开始新 Turn，引导消息
+// 归入它之前的 Turn；引导边界标记被跳过，不影响分段。
 func historySegments(entries []kiro.TranscriptEntry) []historySegment {
 	var segs []historySegment
 	key, inUser := "", false
 	for i := range entries {
 		e := &entries[i]
-		if e.Update.SessionUpdate == kiro.UpdateUserMessageChunk && !e.SyntheticClosure {
+		switch {
+		case e.Update.IsSteeringBoundary():
+			continue
+		case e.Update.SessionUpdate == kiro.UpdateUserMessageChunk && !e.SyntheticClosure && !e.Update.IsSteer():
 			k := historyUserKey(e)
 			if len(segs) == 0 || !inUser || k != key {
 				segs = append(segs, historySegment{start: i, user: true})
 			}
 			key, inUser = k, true
-		} else {
+		default:
 			if len(segs) == 0 {
 				segs = append(segs, historySegment{start: i})
 			}
@@ -396,6 +410,7 @@ func historyUserKey(e *kiro.TranscriptEntry) string {
 }
 
 // historyCountTurns 返回正文中以用户消息开头的 Turn 数：达到 N 时最近的 N 个 Turn 都已完整（窗口按消息边界对齐）。
+// 窗口从引导消息开始时，开头一段属于更早的 Turn，不计入，读取会继续向前翻页。
 func historyCountTurns(entries []kiro.TranscriptEntry) int {
 	n := 0
 	for _, s := range historySegments(entries) {
@@ -406,8 +421,8 @@ func historyCountTurns(entries []kiro.TranscriptEntry) int {
 	return n
 }
 
-// historySelect 返回最近的 limit 个 Turn（从旧到新）。开头没有用户消息的一段只在正文已到达会话开头、且有可见内容时
-// 保留，否则它是被窗口截断的 Turn。
+// historySelect 返回最近的 limit 个 Turn（从旧到新）。开头没有用户消息的一段（包括从引导消息开始的一段）只在正文已
+// 到达会话开头、且有可见内容时保留，否则它是被窗口截断的 Turn。
 func historySelect(entries []kiro.TranscriptEntry, segs []historySegment, limit int, complete bool) []historySegment {
 	kept := make([]historySegment, 0, len(segs))
 	for i, s := range segs {
@@ -421,20 +436,26 @@ func historySelect(entries []kiro.TranscriptEntry, segs []historySegment, limit 
 	return kept
 }
 
-// historyVisible 报告条目中是否有可见的助手内容：回复文本或工具调用（Synthetic_Closure 除外）。
+// historyVisible 报告条目中是否有组装后可见的内容：回复文本、工具调用或有文本的引导消息（Synthetic_Closure 与引导
+// 边界标记除外）。
 func historyVisible(entries []kiro.TranscriptEntry) bool {
 	for i := range entries {
 		e := &entries[i]
 		if e.SyntheticClosure {
 			continue
 		}
-		switch e.Update.SessionUpdate {
+		switch c := e.Update.Content; e.Update.SessionUpdate {
 		case kiro.UpdateAgentMessageChunk:
-			if c := e.Update.Content; c != nil && c.Type == kiro.ContentTypeText && c.Text != "" {
+			if c != nil && c.Type == kiro.ContentTypeText && c.Text != "" {
 				return true
 			}
 		case kiro.UpdateToolCall, kiro.UpdateToolCallUpdate:
 			if e.Update.ToolCallID != "" {
+				return true
+			}
+		case kiro.UpdateUserMessageChunk:
+			if e.Update.IsSteer() && !e.Update.IsSteeringBoundary() && c != nil && c.Type == kiro.ContentTypeText &&
+				strings.TrimSpace(c.Text) != "" {
 				return true
 			}
 		}
@@ -460,8 +481,18 @@ type historyTurnData struct {
 	endedAt    time.Time
 	reply      string // 回复片段的拼接，不含思考（需求 17.6）
 	tools      []historyTool
-	status     string // statusRunning、statusCompleted、statusInterrupted 或 statusFailed
-	elsewhere  bool   // 以 Synthetic_Closure 收尾：可能仍在其他客户端进行（需求 17.11）
+	steers     []historySteer // 并入该 Turn 的引导消息，按出现顺序
+	status     string         // statusRunning、statusCompleted、statusInterrupted 或 statusFailed
+	elsewhere  bool           // 以 Synthetic_Closure 收尾：可能仍在其他客户端进行（需求 17.11）
+}
+
+// historySteer 是并入 Turn 的一条引导消息（source 为 steer 的用户消息）。只有正文条目有它：插件 Turn 期间会话由插件
+// 持有，其他客户端无法 steer。
+type historySteer struct {
+	id    string // messageId（实测形如 steer-<uuid>）
+	texts []string
+	at    time.Time
+	after int // 它之前已出现的工具调用数：组装时排在这些工具步骤之后
 }
 
 // historyTool 是按 toolCallId 合并的一次工具调用。
@@ -475,8 +506,9 @@ type historyTool struct {
 	at      time.Time
 }
 
-// historyEntriesData 由一个 Turn 的正文条目得到组装所需的内容：跳过 Synthetic_Closure 与思考片段，工具调用按 toolCallId
-// 合并（与 kiro.ToolCallState 的合并规则相同），状态取 turn_end 的 stopReason，没有时取 turn_completion 的 status。
+// historyEntriesData 由一个 Turn 的正文条目得到组装所需的内容：跳过 Synthetic_Closure、引导边界标记与思考片段，工具调用按
+// toolCallId 合并（与 kiro.ToolCallState 的合并规则相同），引导消息另记（historySteer，不算用户消息），状态取 turn_end
+// 的 stopReason，没有时取 turn_completion 的 status。
 func historyEntriesData(entries []kiro.TranscriptEntry) historyTurnData {
 	var (
 		d                historyTurnData
@@ -494,6 +526,9 @@ func historyEntriesData(entries []kiro.TranscriptEntry) historyTurnData {
 			d.elsewhere = true
 			continue
 		}
+		if u.IsSteeringBoundary() {
+			continue // 不影响 Turn 的内容、时间与 TurnID
+		}
 		at := historyTime(k.Timestamp)
 		if !at.IsZero() {
 			if d.firstAt.IsZero() {
@@ -508,6 +543,10 @@ func historyEntriesData(entries []kiro.TranscriptEntry) historyTurnData {
 		}
 		switch u.SessionUpdate {
 		case kiro.UpdateUserMessageChunk:
+			if u.IsSteer() {
+				historyAddSteer(&d, k.MessageID, at, u.Content) // 引导消息不是该 Turn 的用户消息
+				break
+			}
 			d.hasUser = true
 			if e.Prompt && d.runID == "" {
 				d.runID = e.RunID
@@ -569,6 +608,23 @@ func historyEntriesData(entries []kiro.TranscriptEntry) historyTurnData {
 		d.status = statusCompleted
 	}
 	return d
+}
+
+// historyAddSteer 把引导消息的一个内容块记入 d：与上一条引导消息的 messageId 相同时并入它，否则新起一条，记下它之前
+// 已出现的工具调用数。文本块记为引导消息的文本；图片块（数据已删去）与用户消息的图片一样只作为元数据列在用户消息中。
+func historyAddSteer(d *historyTurnData, messageID string, at time.Time, c *kiro.ContentBlock) {
+	n := len(d.steers)
+	if n == 0 || messageID == "" || d.steers[n-1].id != messageID {
+		d.steers = append(d.steers, historySteer{id: messageID, at: at, after: len(d.tools)})
+		n++
+	}
+	switch {
+	case c == nil:
+	case c.Type == kiro.ContentTypeText:
+		d.steers[n-1].texts = append(d.steers[n-1].texts, c.Text)
+	case c.Type == kiro.ContentTypeImage:
+		d.userBlocks = append(d.userBlocks, *c)
+	}
 }
 
 // historyMergeTool 把一条工具调用更新并入 t：非空的标题、种类与状态覆盖之前的值，带输出的更新替换之前的输出。
@@ -733,8 +789,8 @@ func historyFirstTime(ts ...time.Time) time.Time {
 }
 
 // historyBuildTurn 由 d 组装 HistoryTurn（Revision 由调用方填写）：一条用户消息（有用户消息时）加一条助手消息，工具调用
-// 是助手消息 Progress 中 Kind 为 tool 的步骤（需求 17.3）。图片只带元数据（需求 11.7）；以合成收尾结束的 Turn 在助手
-// 正文中附说明（需求 17.11）。
+// 是助手消息 Progress 中 Kind 为 tool 的步骤（需求 17.3），引导消息是 Kind 为 status 的步骤（historySteerStep），两者按
+// 出现顺序排列。图片只带元数据（需求 11.7）；以合成收尾结束的 Turn 在助手正文中附说明（需求 17.11）。
 func historyBuildTurn(d *historyTurnData, turnID, orderKey string) pluginbridge.HistoryTurn {
 	started := historyFirstTime(d.startAt, d.userAt, d.firstAt).UTC()
 	turn := pluginbridge.HistoryTurn{TurnID: turnID, OrderKey: orderKey}
@@ -757,7 +813,21 @@ func historyBuildTurn(d *historyTurnData, turnID, orderKey string) pluginbridge.
 		progress.CompletedAt = updated
 	}
 	meta := map[string]any{}
-	for _, t := range d.tools {
+	steered := 0 // 已排入步骤的引导消息数
+	addSteers := func(tools int) {
+		for ; steered < len(d.steers) && d.steers[steered].after <= tools; steered++ {
+			step, clipped, ok := historySteerStep(d.steers[steered], steered+1, started)
+			if !ok {
+				continue
+			}
+			if clipped {
+				meta[historyMetaTruncated] = true
+			}
+			progress.Steps = append(progress.Steps, step)
+		}
+	}
+	for j, t := range d.tools {
+		addSteers(j) // 在第 j 个工具调用之前出现的引导消息
 		detail, clipped := historyClip(t.output, historyMaxDetailRunes)
 		if clipped {
 			meta[historyMetaTruncated] = true
@@ -766,6 +836,7 @@ func historyBuildTurn(d *historyTurnData, turnID, orderKey string) pluginbridge.
 			CallID: t.id, Title: historyToolTitle(t), Detail: detail, Status: historyStepStatus(t.status),
 			CreatedAt: historyFirstTime(t.at, started).UTC()})
 	}
+	addSteers(len(d.tools))
 	content := d.reply
 	if d.elsewhere {
 		content = historyAppendNote(content, historyNoteElsewhere)
@@ -809,6 +880,25 @@ func historyToolTitle(t historyTool) string {
 		}
 	}
 	return historyToolFallbackTitle
+}
+
+// historySteerStep 返回引导消息的步骤：Kind 为 status，ID 为 messageId（没有时以它在 Turn 中的序号 seq 派生），标题为
+// “用户追加：”加折叠成一行的文本（整个标题至多 historyMaxTitleRunes 个字符），Detail 为全文，与工具输出一样至多
+// historyMaxDetailRunes 个字符（截断时第二个返回值为 true），状态为 completed。没有文本的引导消息不成为步骤，第三个
+// 返回值为 false。
+func historySteerStep(s historySteer, seq int, started time.Time) (pluginbridge.HistoryProgressStep, bool, bool) {
+	text := strings.Join(s.texts, "\n")
+	if strings.TrimSpace(text) == "" {
+		return pluginbridge.HistoryProgressStep{}, false, false
+	}
+	id := s.id
+	if id == "" {
+		id = "steer:" + strconv.Itoa(seq)
+	}
+	detail, clipped := historyClip(text, historyMaxDetailRunes)
+	title := historySteerTitle + historyOneLine(text, historyMaxTitleRunes-utf8.RuneCountInString(historySteerTitle))
+	return pluginbridge.HistoryProgressStep{ID: id, Kind: historyStepKindStatus, Title: title, Detail: detail,
+		Status: statusCompleted, CreatedAt: historyFirstTime(s.at, started).UTC()}, clipped, true
 }
 
 // historyClip 把 s 截到 n 个字符：超出时保留前 n 个字符并附“内容过长，已截断”，第二个返回值为 true。n 不大于 0 时
