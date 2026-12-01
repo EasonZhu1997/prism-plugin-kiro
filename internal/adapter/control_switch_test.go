@@ -2,7 +2,7 @@ package adapter
 
 // 本文件以进程内的 Fake ACP 代理测试 control.go 的切换动作（任务 26.2）：model.switch、reasoning.switch、permission.switch
 // 与 plan.set 各以正确的参数调用 session/set_config_option 或 session/set_mode；成功后返回 details_confirmed 与刷新的详情，
-// 订阅在 5 秒内收到新值的 session.info（D13），会话随即关闭；切换模型后推理强度控件按最新公布的 configOptions 出现或省略；目标
+// 订阅在 5 秒内收到新值的 session.info（D13），会话随即关闭；切换模型后推理强度控件按最新公布的 configOptions 出现或清空；目标
 // 过期时不调用 Kiro CLI；Kiro CLI 拒绝时返回中文说明与脱敏的原始错误、详情保持切换前的值；会话被其他客户端占用时返回
 // session_in_use；有插件发起的 Active_Turn 时直接在已打开的会话上执行。测试辅助以 controlTest 开头，
 // control_rename_delete_test.go 共用。
@@ -278,8 +278,9 @@ func TestControlSessionSwitchCallsACP(t *testing.T) {
 }
 
 // 覆盖：需求 18.3（Kiro 按会话当前模型公布 effortLevel，切换模型后详情以该会话最新公布的 configOptions 为准：换到不支持
-// 推理强度的模型时省略 current_reasoning、reasoning_options 与 reasoning.switch，之后的 reasoning.switch 返回
-// control_target_stale: 且不调用 Kiro CLI；换回支持推理强度的模型时再次提供，当前值取 Kiro 报告的值）、需求 18.9、18.10
+// 推理强度的模型时 current_reasoning 显式清空为 null、reasoning_options 清空为空列表（目录已知，设计决定 D14：Hub 合并缓存
+// 时据此清除旧值），actions 不含 reasoning.switch，之后的 reasoning.switch 返回 control_target_stale: 且不调用 Kiro CLI；
+// 换回支持推理强度的模型时再次提供，当前值取 Kiro 报告的值）、需求 18.9、18.10
 func TestControlSessionModelSwitchRefreshesReasoning(t *testing.T) {
 	const id = controlTestSession
 	sc := harnessSessionScenario(id)
