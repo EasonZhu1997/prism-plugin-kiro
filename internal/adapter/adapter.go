@@ -36,7 +36,7 @@ const (
 	PluginID = "kiro"
 	// PluginVersion 是插件版本，必须与 pluginbridge-plugin.yaml 和 package.json 的 version 一致（任务 17.2 的测试核对）；
 	// 入口（任务 27.1）把它作为 initialize 的 clientInfo.version（kiro.SupervisorConfig.ClientVersion）。
-	PluginVersion = "0.1.0"
+	PluginVersion = "0.1.1"
 )
 
 // Config 中各期限的默认值。

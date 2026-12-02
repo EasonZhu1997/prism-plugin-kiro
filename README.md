@@ -2,7 +2,7 @@
 
 乐奇棱镜（Rokid Prism）的 Kiro 插件。插件通过 Kiro CLI 的原生 ACP（`kiro-cli acp --agent-engine=v3`）把本机的 Kiro 会话接入 Prism Hub，你可以在 Prism Panel 和 Rokid 眼镜上浏览、继续、新建并控制这些会话。
 
-- **插件 ID**：`kiro`，当前版本 0.1.0
+- **插件 ID**：`kiro`，当前版本 0.1.1
 - **集成模式**：`protocol-native`，经 Kiro CLI 的 ACP 协议工作，不操作 Kiro IDE 窗口
 - **插件协议**：PluginBridge v4，Hub 以子进程启动插件，经 stdio 通信
 - **Kiro CLI**：V3 引擎，已在 3.7.1 与 3.8.0 上验证。ACP 契约在 3.7.0 上实测，在 3.8.0 上复核（没有影响设计的差异）；真实环境冒烟测试与 Panel 端到端检查使用 3.7.1
@@ -27,7 +27,7 @@
 - **统一诊断**：按 Hub 0.1.24 的统一诊断协议上报 Kiro CLI 的状态与版本（版本取自 `kiro-cli --version`）。
 - **隐私**：插件日志以及返回给 Hub 的错误与诊断中，用户主目录写作 `~`，不含访问令牌、OAuth 授权 URL 与图片数据；日志不记录消息正文。
 
-v0.1.0 不包含：Kiro IDE 窗口的实时同步与任何 IDE 自动化、Kiro CLI 的 V1 与 V2 引擎、来源为 remote 的会话、账户用量、上下文压缩、goal 与 workflow、MCP 管理、托管终端，以及运行过程视图（readStatus）。
+v0.1.x 不包含：Kiro IDE 窗口的实时同步与任何 IDE 自动化、Kiro CLI 的 V1 与 V2 引擎、来源为 remote 的会话、账户用量、上下文压缩、goal 与 workflow、MCP 管理、托管终端，以及运行过程视图（readStatus）。
 
 ### 使用说明
 

@@ -4,7 +4,7 @@ display_name: Kiro
 description: 让 Prism 通过 Kiro CLI 的原生 ACP（kiro-cli acp --agent-engine=v3）连接本机 Kiro 会话，支持会话列表、继续/新建会话、流式进度、历史流、等待任务、中断、工具审批、模型与推理强度切换、Vibe/Spec（计划模式）、权限（Autopilot/Supervised）切换、重命名与删除以及图片附件。
 icon_url: https://registry.npmmirror.com/@lobehub/icons-static-avatar/latest/files/avatars/kiro.webp
 icon_svg_url: https://registry.npmmirror.com/@lobehub/icons-static-svg/latest/files/icons/kiro.svg
-version: 0.1.0
+version: 0.1.1
 plugin_protocol_version: "4"
 # 统一诊断依赖 Hub 0.1.24 的诊断协议。
 min_hub_version: 0.1.24
