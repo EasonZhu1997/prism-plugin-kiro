@@ -4,7 +4,7 @@ package adapter
 // 8.1–8.10），并维护会话记录缓存（sessionsState），供其他方法组查询会话的 cwd、标题、updatedAt 与 status。
 //
 // 三个方法都只调用 session/list（不带 cwd，沿 nextCursor 读完全部分页），不加载会话，也不计入会话的使用计数。
-// 会话 ID 原样比较，不假设格式。来源为 remote 的会话不在 v0.1.0 的范围内：listSessions 不列出，attachSession 与
+// 会话 ID 原样比较，不假设格式。来源为 remote 的会话不在 v0.1.x 的范围内：listSessions 不列出，attachSession 与
 // conversation.select 把它当作过期目标。
 
 import (
